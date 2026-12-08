@@ -74,7 +74,7 @@
   <button id="optimize" title="Reads what each channel charges for the bonuses and puts the cheapest channels first" data-i18n-title="lives.config.optimizeTitle" data-i18n="lives.config.optimize">Optimize by price</button>
   <button class="official" id="official" title="Lê os canais oficiais (no ar e offline) que o jogo informa e acrescenta no fim da lista os que faltam" data-i18n-title="lives.config.officialTitle" data-i18n="lives.config.official">Atualizar com a lista oficial do jogo</button>
   <button class="official" id="sort" title="Ordena agora cada lista por status: os no ar primeiro, os offline depois (a ordem de prioridade dentro de cada grupo continua)" data-i18n-title="lives.config.sortTitle" data-i18n="lives.config.sort">Ordenar por status</button>
-  <label title="A cada conferência, quem fica no ar vai para o fim dos no ar e quem cai desce para os offline" data-i18n-title="lives.config.autosortTitle"><input type="checkbox" id="autosort"> <span data-i18n="lives.config.autosort">Manter ordenado por status</span></label>
+  <label title="Of the live channels, watches first the one closest to a redeem; after redeeming it goes back to your priority order. Subscribed channels always come first." data-i18n-title="lives.config.greedyTitle"><input type="checkbox" id="greedy"> <span data-i18n="lives.config.greedy">Smart order (closest to redeem first)</span></label>
   <small id="osrc"></small>
 </div>
 <div id="optreport"></div>
@@ -94,7 +94,7 @@
   </div>
 </div>
 <table>
-  <thead><tr><th data-i18n="lives.config.colAccount">Conta</th><th data-i18n="lives.config.colLives">Lives</th><th title="Marque os bônus que pode resgatar nesta conta; o primeiro da ordem (de cima para baixo) que o saldo cobrir é o resgatado" data-i18n-title="lives.config.colRewardTitle" data-i18n="lives.config.colKick">Resgatar na Kick</th><th title="Marque os bônus que pode resgatar nesta conta; o primeiro da ordem (de cima para baixo) que o saldo cobrir é o resgatado" data-i18n-title="lives.config.colRewardTitle" data-i18n="lives.config.colTwitch">Resgatar na Twitch</th><th title="Quando o bônus escolhido está para vencer, resgata 1 num canal fora das lives abertas que tenha os pontos" data-i18n-title="lives.config.colGuardTitle" data-i18n="lives.config.colGuard">Guarda do bônus</th><th title="Marcado: com vários bônus, só resgata quando o saldo cobre todos de uma vez (1 de cada). Desmarcado: resgata o que o saldo cobrir" data-i18n-title="lives.config.colComboTitle" data-i18n="lives.config.colCombo">Tudo de uma vez</th><th title="Não resgata mais enquanto o bônus no jogo tiver essa quantidade de horas ou mais (0 = sem limite)" data-i18n-title="lives.config.colMaxHoursTitle" data-i18n="lives.config.colMaxHours">Limite (h)</th></tr></thead>
+  <thead><tr><th data-i18n="lives.config.colAccount">Conta</th><th data-i18n="lives.config.colLives">Lives</th><th title="Marque os bônus que pode resgatar nesta conta; o primeiro da ordem (de cima para baixo) que o saldo cobrir é o resgatado" data-i18n-title="lives.config.colRewardTitle" data-i18n="lives.config.colKick">Resgatar na Kick</th><th title="Marque os bônus que pode resgatar nesta conta; o primeiro da ordem (de cima para baixo) que o saldo cobrir é o resgatado" data-i18n-title="lives.config.colRewardTitle" data-i18n="lives.config.colTwitch">Resgatar na Twitch</th><th title="Quando o bônus escolhido está para vencer, resgata 1 num canal fora das lives abertas que tenha os pontos" data-i18n-title="lives.config.colGuardTitle" data-i18n="lives.config.colGuard">Guarda do bônus</th><th title="Marcado: com vários bônus, só resgata quando o saldo cobre todos de uma vez (1 de cada). Desmarcado: resgata o que o saldo cobrir" data-i18n-title="lives.config.colComboTitle" data-i18n="lives.config.colCombo">Tudo de uma vez</th><th title="Não resgata mais enquanto o bônus no jogo tiver essa quantidade de horas ou mais (0 = sem limite)" data-i18n-title="lives.config.colMaxHoursTitle" data-i18n="lives.config.colMaxHours">Limite (h)</th><th title="Channels this account is subscribed to on Kick: they earn more points per hour, so they always open first" data-i18n-title="lives.config.colSubsKickTitle" data-i18n="lives.config.colSubsKick">Subs Kick</th><th title="Channels this account is subscribed to on Twitch: they earn more points per hour, so they always open first" data-i18n-title="lives.config.colSubsTwitchTitle" data-i18n="lives.config.colSubsTwitch">Subs Twitch</th></tr></thead>
   <tbody id="rows"></tbody>
 </table>
 <p style="margin-top:10px" data-i18n="lives.config.footer">Vincule a Twitch e a Kick no jogo (Bônus Twitch / Bônus na Kick) em cada conta que resgata: sem isso os pontos
@@ -196,6 +196,54 @@
       get value() { return sel.slice(); },
       set value(v) { sel = [...v]; paint(); },
     };
+    paint();
+    return wrap;
+  };
+  // Subscription picker of an account and site: a checkbox per channel of the list (read when opened, so it follows the list
+  // above even before saving). Subscribed channels are opened first on that account. The element keeps `picker.value`.
+  const subPicker = (site, atuais) => {
+    let sel = [...atuais];
+    const wrap = document.createElement('div');
+    wrap.className = 'pick ' + site;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pick-btn';
+    const pop = document.createElement('div');
+    pop.className = 'pick-pop';
+    pop.hidden = true;
+    const close = () => { pop.hidden = true; if (openPick && openPick.wrap === wrap) openPick = null; };
+    const paint = () => {
+      sel = sel.filter((c) => lists[site].includes(c));
+      btn.textContent = sel.length ? t('lives.config.subs.count', { n: sel.length }) : t('lives.config.subs.none');
+      btn.title = sel.join(', ');
+      btn.classList.toggle('none', !sel.length);
+      pop.textContent = '';
+      for (const ch of lists[site]) {
+        const row = document.createElement('div');
+        row.className = 'pick-row';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = sel.includes(ch);
+        cb.onchange = () => { sel = cb.checked ? [...sel, ch] : sel.filter((x) => x !== ch); paint(); };
+        const lb = document.createElement('label');
+        lb.append(cb, ch);
+        row.append(lb);
+        pop.append(row);
+      }
+      const hint = document.createElement('div');
+      hint.className = 'pick-hint';
+      hint.textContent = t('lives.config.subs.hint');
+      pop.append(hint);
+    };
+    btn.onclick = () => {
+      const willOpen = pop.hidden;
+      if (openPick) openPick.close();
+      if (willOpen) paint();
+      pop.hidden = !willOpen;
+      openPick = willOpen ? { wrap, close } : null;
+    };
+    wrap.append(btn, pop);
+    wrap.picker = { get value() { return sel.filter((c) => lists[site].includes(c)); } };
     paint();
     return wrap;
   };
@@ -384,7 +432,7 @@
     $('ntw').value = config.twitchLives;
     $('nkk').value = config.kickLives;
     $('claim').checked = config.claimTwitch;
-    $('autosort').checked = config.autoSort === true;
+    $('greedy').checked = config.greedy !== false;
     for (const acc of accounts) {
       const tr = document.createElement('tr');
       tr.dataset.acc = acc;
@@ -395,7 +443,11 @@
       const combo = document.createElement('input'); combo.type = 'checkbox'; combo.checked = (config.comboAll || {})[acc] === true; combo.className = 'combo';
       const hours = document.createElement('input'); hours.type = 'number'; hours.min = '0'; hours.max = '720'; hours.value = (config.maxHours || {})[acc] || 0; hours.className = 'hours';
       const name = document.createElement('td'); name.textContent = (labels && labels[acc]) || t('common.account', { id: acc });
-      tr.append(name, cell(on), cell(kick), cell(tw), cell(guard), cell(combo), cell(hours));
+      const subsKick = subPicker('kick', (config.subs?.kick || {})[acc] || []);
+      subsKick.classList.add('subs');
+      const subsTw = subPicker('twitch', (config.subs?.twitch || {})[acc] || []);
+      subsTw.classList.add('subs');
+      tr.append(name, cell(on), cell(kick), cell(tw), cell(guard), cell(combo), cell(hours), cell(subsKick), cell(subsTw));
       rows.append(tr);
     }
   });
@@ -409,8 +461,9 @@
       twitchLives: Number($('ntw').value),
       kickLives: Number($('nkk').value),
       claimTwitch: $('claim').checked,
-      autoSort: $('autosort').checked,
-      accounts: [], redeemKick: {}, redeemTwitch: {}, guard: {}, comboAll: {}, maxHours: {},
+      autoSort: false,
+      greedy: $('greedy').checked,
+      accounts: [], redeemKick: {}, redeemTwitch: {}, guard: {}, comboAll: {}, maxHours: {}, subs: { twitch: {}, kick: {} },
     };
     for (const tr of rows.querySelectorAll('tr')) {
       const acc = Number(tr.dataset.acc);
@@ -419,6 +472,10 @@
       const twitchBonuses = tr.querySelector('.pick.twitch').picker.value;
       if (kickBonuses.length) next.redeemKick[acc] = kickBonuses;
       if (twitchBonuses.length) next.redeemTwitch[acc] = twitchBonuses;
+      for (const site of ['twitch', 'kick']) {
+        const subs = tr.querySelector('.pick.' + site + '.subs').picker.value;
+        if (subs.length) next.subs[site][acc] = subs;
+      }
       next.guard[acc] = tr.querySelector('.guard').checked;
       next.comboAll[acc] = tr.querySelector('.combo').checked;
       next.maxHours[acc] = Math.max(0, Number(tr.querySelector('.hours').value) || 0);

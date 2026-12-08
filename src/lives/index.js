@@ -12,6 +12,7 @@ const path = require('path');
 const { app, BrowserWindow, Menu, ipcMain, session } = require('electron');
 const cfgLib = require('./config');
 const optimize = require('./optimize');
+const greedy = require('./greedy');
 const { createPages } = require('./pages');
 const { createGuard, kind: bonusKind, kindName, time: bonusTime } = require('./guard');
 const twitchLive = require('./twitch-live');
@@ -36,6 +37,7 @@ const LIVE_CHECK_MS = 60 * 1000; // quem está no ar: quando uma live aberta cai
 const FIRST_REDEEM_MS = 60 * 1000; // o saldo, 1 min depois de abrir (as lives já assentaram)
 const PROBLEM_EVERY_MS = 10 * 60 * 1000;
 const SITE_ORDER = ['twitch', 'kick'];
+const OPTIMIZE_PARALLEL = 4; // channels read at the same time (optimizer and greedy scout)
 
 const sleepless = (p) => p.catch(() => {});
 
@@ -172,7 +174,7 @@ function createLives({
         for (const ch of kick) if (!(typeof liveNow.kick[ch] === 'boolean') && typeof game.get(ch) === 'boolean') liveNow.kick[ch] = game.get(ch);
       }
       for (const [ch, live] of Object.entries(twitchNow ?? {})) liveNow.twitch[ch] = live;
-      autoSortLists(c);
+      await scout();
       for (const acc of active) {
         if (twitchLogin.get(acc) === false && (await readTwitchLogin(acc)).token) twitchLogin.set(acc, true);
       }
@@ -184,16 +186,60 @@ function createLives({
     applyLives();
   }
 
-  // Com a opção ligada, reordena as listas por status (no ar primeiro) a cada conferência e guarda a ordem nova no config.
-  const lastLive = { twitch: {}, kick: {} };
-  function autoSortLists(c) {
-    const next = {};
-    for (const [site, key] of [['twitch', 'twitchChannels'], ['kick', 'kickChannels']]) {
-      const sorted = cfgLib.sortByStatus(c[key], liveNow[site], lastLive[site]);
-      if (c.autoSort && sorted.some((ch, i) => ch !== c[key][i])) next[key] = sorted;
-      for (const ch of c[key]) if (typeof liveNow[site][ch] === 'boolean') lastLive[site][ch] = liveNow[site][ch];
+  // The channels of a site in the order this account opens them. The base is the order saved in the settings (the user's priority,
+  // never changed here). Subscribed channels always come first. With the greedy option on (the default), the rest go by how few
+  // points are missing to the next redeem, so an hour watched is not spent on a channel that just redeemed while another is close
+  // to it; a channel that redeems falls back to the user's priority. Ties and unknown balances keep the user's priority.
+  function orderFor(c, site, acc) {
+    const saved = site === 'kick' ? c.kickChannels : c.twitchChannels;
+    const base = cfgLib.subsFirst(saved, c.subs[site][acc]);
+    const keys = rewardsOf(c, site, acc);
+    if (!c.greedy || !keys.length) return base;
+    const combo = c.comboAll[acc] === true;
+    const redeemer = redeemers[site].get(acc);
+    const known = (ch) => {
+      const own = redeemer?.info(ch);
+      const mem = pointsMemory.get(`${acc}|${site}|${ch}`);
+      if (own && own.points != null) return { points: own.points, cost: own.cost ?? mem?.cost ?? null, paused: own.paused };
+      return mem ? { points: mem.points, cost: mem.cost } : null;
+    };
+    return greedy.order(base, { subs: c.subs[site][acc], known, fallbackCost: greedy.standardCost(keys, site, combo) });
+  }
+
+  // Greedy order needs the balance of the live channels that are not open (they earn nothing while closed, so a balance read once
+  // stays valid): reads the ones nobody read yet (or read long ago) with the account login, a few per check.
+  const SCOUT_TTL_MS = 30 * 60 * 1000;
+  const SCOUT_MAX = 8;
+  const scouted = new Map(); // acc|site|channel -> when it was last read
+  async function scout() {
+    const c = cfg();
+    if (!c.greedy) return;
+    for (const acc of active) {
+      for (const site of SITE_ORDER) {
+        const keys = rewardsOf(c, site, acc);
+        const lim = c[site][acc];
+        if (!keys.length) continue;
+        const list = (site === 'kick' ? c.kickChannels : c.twitchChannels)
+          .filter((ch) => liveNow[site][ch] === true && !lim.closed.includes(ch) && !openOf(site, acc).includes(ch))
+          .filter((ch) => Date.now() - (scouted.get(`${acc}|${site}|${ch}`) ?? 0) > SCOUT_TTL_MS)
+          .slice(0, SCOUT_MAX);
+        if (!list.length) continue;
+        let token = null, device = null;
+        if (site === 'twitch') ({ token, device } = await readTwitchLogin(acc)); else token = await readKickToken(acc);
+        if (!token) continue;
+        for (let i = 0; i < list.length; i += OPTIMIZE_PARALLEL) {
+          await Promise.all(list.slice(i, i + OPTIMIZE_PARALLEL).map(async (ch) => {
+            scouted.set(`${acc}|${site}|${ch}`, Date.now());
+            try {
+              const read = site === 'kick'
+                ? await R.kickReadAsync(D.kickReadApi, ch, token, keys, sessionFetch(acc))
+                : await R.twitchReadAsync(D.twitchReadApi, ch, token, device, keys);
+              memorize(acc, site, ch, read, keys);
+            } catch {}
+          }));
+        }
+      }
     }
-    if (Object.keys(next).length) config.set({ ...config.get(), ...next });
   }
 
   // Deixa abertas, em cada conta, só as lives da Twitch e da Kick que estão no ar (até o limite da conta), na ordem da lista.
@@ -205,14 +251,14 @@ function createLives({
       // também não: o player sem login não rende pontos.
       if (Object.keys(liveNow.twitch).length > 0 || twitchLogin.get(acc) === false) {
         const lim = c.twitch[acc];
-        const wanted = c.twitchChannels.filter((ch) => !lim.closed.includes(ch));
+        const wanted = orderFor(c, 'twitch', acc).filter((ch) => !lim.closed.includes(ch));
         const now = twitchLogin.get(acc) === false ? [] : kickLive.pick(wanted, liveNow.twitch, cfgLib.slotsOf(lim, c.twitchLives), openOf('twitch', acc));
         swapNotice(acc, 'twitch', openOf('twitch', acc), now);
         open.twitch.set(acc, now);
       }
       if (Object.keys(liveNow.kick).length > 0) {
         const lim = c.kick[acc];
-        const wanted = c.kickChannels.filter((ch) => !lim.closed.includes(ch));
+        const wanted = orderFor(c, 'kick', acc).filter((ch) => !lim.closed.includes(ch));
         const now = kickLive.pick(wanted, liveNow.kick, cfgLib.slotsOf(lim, c.kickLives), openOf('kick', acc));
         swapNotice(acc, 'kick', openOf('kick', acc), now);
         open.kick.set(acc, now);
@@ -328,10 +374,14 @@ function createLives({
   const offlineCache = new Map(); // conta|site|canal -> { at, read }
   // Memória dos pontos de cada canal (das lives abertas e das leituras de fora): sabe onde há saldo quando precisar resgatar
   const pointsMemory = new Map(); // conta|site|canal -> { points, at }
-  const memorize = (acc, site, channel, read) => {
+  // `keys` = the bonuses the account redeems: the price of the redeem it waits for on this channel is kept with the balance (greedy order)
+  const memorize = (acc, site, channel, read, keys = []) => {
     try {
       const p = JSON.parse(read)?.points;
-      if (Number.isInteger(p)) pointsMemory.set(`${acc}|${site}|${channel}`, { points: p, at: Date.now() });
+      if (Number.isInteger(p)) {
+        const cost = keys.length ? greedy.costOf(read, keys, cfg().comboAll[acc] === true) : null;
+        pointsMemory.set(`${acc}|${site}|${channel}`, { points: p, cost, at: Date.now() });
+      }
     } catch {}
   };
   async function readOffline(acc, site, rewards, token, device) {
@@ -353,7 +403,7 @@ function createLives({
           : await R.twitchReadAsync(D.twitchReadApi, channel, token, device, rewards);
         hit = { at: Date.now(), read };
         offlineCache.set(key, hit);
-        memorize(acc, site, channel, read);
+        memorize(acc, site, channel, read, R.keysOf(rewards));
       }
       if (site === 'kick' ? kickReadProblem(hit.read) : failedRead(hit.read)) continue;
       out.push({ channel, read: hit.read });
@@ -391,7 +441,7 @@ function createLives({
       .filter((p) => p.info && Number.isInteger(p.info.points) && redeemer.spendable(p.channel, p.info.points))
       .map((p) => ({ channel: p.channel, points: p.info.points, options: p.info.options ?? [] }));
     const parsed = parse(reads);
-    for (const p of parsed) memorize(acc, site, p.channel, p.read);
+    for (const p of parsed) memorize(acc, site, p.channel, p.read, keys);
     const eligible = eligibleOf(parsed);
     const slotKey = `${acc}|${site}`;
     const ran = new Set();
@@ -1120,8 +1170,7 @@ function createLives({
   // that site) and ranks the channels by price, cheapest first; channels with the cheap bonus disabled or more expensive go last.
   // `lists` = { twitch: [channel], kick: [channel] } as shown in the window (maybe unsaved); `keys` = { twitch: [bonus], kick: [bonus] }.
   // Returns { twitch, kick } with { acc, order, rows, keys } or { error } per site. Reads only: nothing is redeemed or saved.
-  const OPTIMIZE_PARALLEL = 4;
-  async function optimizeChannels(lists = {}, keys = {}) {
+    async function optimizeChannels(lists = {}, keys = {}) {
     const out = {};
     for (const site of SITE_ORDER) {
       const channels = cfgLib.parseChannels(lists[site]);
@@ -1175,6 +1224,7 @@ function createLives({
     toggleAccount,
     closeLive,
     reopenLive,
+    orderFor,
     reopenAll,
     migrateLogins,
     log: rlog,

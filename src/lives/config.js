@@ -89,14 +89,20 @@ function normalize(raw, { maxAccounts = 4, legacyAuto = null } = {}) {
     for (let a = 1; a <= maxAccounts; a++) full[a] = o[a] ?? { slots: null, closed: [] };
     return full;
   };
+  // Subscriptions: the channels each account is subscribed to, per site ({ site: { account: [channel] } }). A subscribed channel
+  // earns more points per hour, so it has maximum priority (see subsFirst).
+  const subsOf = (v) => { const list = parseChannels(v); return list.length ? list : undefined; };
+  const subs = { twitch: perAccount(r.subs?.twitch, maxAccounts, subsOf), kick: perAccount(r.subs?.kick, maxAccounts, subsOf) };
   return {
     accounts,
+    subs,
     twitchChannels: r.twitchChannels === undefined ? [...DEFAULT_TWITCH] : parseChannels(r.twitchChannels),
     kickChannels: r.kickChannels === undefined ? [...DEFAULT_KICK] : parseChannels(r.kickChannels),
     twitchLives,
     kickLives,
     redeemTwitch: r.redeemTwitch === undefined ? legacy('twitch') : perAccount(r.redeemTwitch, maxAccounts, rewardsPick),
     redeemKick: r.redeemKick === undefined ? legacy('kick') : perAccount(r.redeemKick, maxAccounts, rewardsPick),
+    greedy: r.greedy !== false, // greedy order: watch first the live closest to a redeem (default on)
     autoSort: r.autoSort === true, // mantém a lista ordenada por status (no ar primeiro): de fábrica desligado
     claimTwitch: r.claimTwitch !== false, // o baú de bônus da Twitch (+50 a cada ~15 min): de fábrica ligado
     guard,
@@ -140,6 +146,12 @@ function sortByStatus(list, live, was = {}) {
   return [...on.filter((c) => !isNew(c)), ...on.filter(isNew), ...off.filter(isNew), ...off.filter((c) => !isNew(c))];
 }
 
+// Puts the channels the account is subscribed to first, keeping the saved order inside each group (the rest keep their priority).
+function subsFirst(list, subs = []) {
+  const set = new Set(subs);
+  return [...list.filter((c) => set.has(c)), ...list.filter((c) => !set.has(c))];
+}
+
 const slotsOf = (lim, max) => clamp(lim.slots ?? max, 0, max);
 
-module.exports = { normalize, parseChannels, rewardList, mergeOfficial, move, sortByStatus, slotsOf, MAX_SLOTS, DEFAULT_SLOTS, DEFAULT_TWITCH, DEFAULT_KICK };
+module.exports = { normalize, parseChannels, rewardList, mergeOfficial, move, sortByStatus, subsFirst, slotsOf, MAX_SLOTS, DEFAULT_SLOTS, DEFAULT_TWITCH, DEFAULT_KICK };

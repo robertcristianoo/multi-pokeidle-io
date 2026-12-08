@@ -359,6 +359,12 @@ function createRedeemer({ site, log = () => {}, now = () => Date.now() }) {
       return parts.join(', ');
     },
 
+    // What the greedy order needs of a channel: the last balance, the price of the bonus and whether it is paused (nulls before the first read)
+    info(ch) {
+      const c = channels.get(ch);
+      return { points: c?.points ?? null, cost: c?.cost ?? null, paused: c?.paused === true };
+    },
+
     // Só o saldo do canal, com o custo do bônus ("230/300"; "" antes da primeira leitura)
     balance(ch) {
       const c = channels.get(ch);

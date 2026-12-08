@@ -50,6 +50,9 @@ app.whenReady().then(async () => {
     check(cfgLib.sortByStatus(['b', 'd', 'a', 'c'], { a: true, b: true, c: false, d: true }, { a: false, b: true, c: false, d: true }).join() === 'b,d,a,c', 'ordenar por status: quem ficou no ar vai para o fim dos no ar');
     check(cfgLib.sortByStatus(['b', 'd', 'a', 'c'], { a: false, b: false, c: false, d: true }, { a: true, b: true, c: false, d: true }).join() === 'd,b,a,c', 'ordenar por status: quem caiu desce, logo abaixo dos no ar');
     check(cfgLib.sortByStatus(['b', 'a'], { a: null, b: null }, { a: true, b: false }).join() === 'a,b', 'ordenar por status: sem resposta vale o que era');
+    check(cfgLib.subsFirst(['a', 'b', 'c', 'd'], ['d', 'b']).join() === 'b,d,a,c', 'subs: canais sub vão primeiro, mantendo a ordem salva dentro de cada grupo');
+    const sn = cfgLib.normalize({ subs: { twitch: { 1: ['B', 'b', 'x y'], 9: ['z'] }, kick: { 2: [] } } });
+    check(sn.subs.twitch[1].join() === 'b,x,y' && !sn.subs.twitch[9] && !sn.subs.kick[2], 'config: subs por conta, em minúsculo, sem repetidos e só das contas válidas');
     check(cfgLib.normalize({ autoSort: true }).autoSort === true && cfgLib.normalize({}).autoSort === false, 'config: autoSort liga só quando true');
 
     // ---- guarda do bônus ----
