@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<script src="../i18n/core.js"></script>
+<script src="../i18n/areas/lives.js"></script>
+<script src="../i18n/areas/common.js"></script>
+<script src="i18n.js"></script>
+<title data-i18n="lives.win.giveaway">Giveaway</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px "Segoe UI", sans-serif; background: #161118; color: #e6e0ea; padding: 14px 18px; }
+  h1 { font-size: 16px; margin: 0 0 6px; }
+  p { color: #a99bb8; line-height: 1.45; margin: 0 0 10px; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  .row label { width: 90px; flex: none; }
+  input[type=text], select { flex: 1; min-width: 0; background: #000; color: #e6e0ea; border: 1px solid #444; border-radius: 4px; padding: 4px 8px; font: inherit; }
+  .accs { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .accs label { width: auto; display: flex; align-items: center; gap: 4px; }
+  .accs .off { color: #7d6f8d; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #2a2030; }
+  th { color: #8ab4ff; font-weight: 600; font-size: 12px; }
+  .ok { color: #3ddc84; } .bad { color: #e5484d; } .wait { color: #f5c46b; }
+  button { background: #2f6fed; color: #fff; border: 0; border-radius: 6px; padding: 6px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #msg { color: #8ab4ff; margin-left: 10px; }
+</style>
+</head>
+<body>
+<h1 data-i18n="lives.giveaway.title">Giveaway entry</h1>
+<p data-i18n="lives.giveaway.intro">Pick the streamer and the keyword.</p>
+<div class="row"><label for="site" data-i18n="lives.giveaway.site">Site</label>
+  <select id="site"><option value="twitch">Twitch</option><option value="kick">Kick</option></select></div>
+<div class="row"><label for="channel" data-i18n="lives.giveaway.channel">Streamer</label>
+  <input type="text" id="channel" list="chlist" spellcheck="false" data-i18n-placeholder="lives.giveaway.channelPh"><datalist id="chlist"></datalist></div>
+<div class="row"><label for="message" data-i18n="lives.giveaway.message">Message</label>
+  <input type="text" id="message" spellcheck="false" data-i18n-placeholder="lives.giveaway.messagePh"></div>
+<div class="row"><label data-i18n="lives.giveaway.accounts">Accounts</label><div class="accs" id="accs"></div></div>
+<div class="row"><button id="start" data-i18n="lives.giveaway.start">Enter the giveaway</button><span id="msg"></span></div>
+<table>
+  <thead><tr><th data-i18n="lives.giveaway.colAccount">Account</th><th data-i18n="lives.giveaway.colStatus">Status</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let info = { accounts: [], channels: { twitch: [], kick: [] } };
+  const cells = new Map(); // account -> status cell
+
+  function paintAccounts() {
+    const site = $('site').value;
+    $('accs').textContent = '';
+    for (const a of info.accounts) {
+      const lb = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = a.acc;
+      cb.checked = a[site];
+      cb.disabled = !a[site];
+      lb.append(cb, a[site] ? a.label : t('lives.giveaway.noLogin', { label: a.label }));
+      if (!a[site]) lb.className = 'off';
+      $('accs').append(lb);
+    }
+    $('chlist').textContent = '';
+    for (const ch of info.channels[site] || []) { const o = document.createElement('option'); o.value = ch; $('chlist').append(o); }
+  }
+  const setStatus = (acc, text, cls) => { const c = cells.get(acc); if (c) { c.textContent = text; c.className = cls || ''; } };
+
+  lg.onProgress(({ acc, step, extra }) => {
+    setStatus(acc, t('lives.giveaway.step.' + step, { n: (extra && extra.attempt) || 1 }), step === 'waiting' ? 'wait' : '');
+  });
+  lg.info().then((i) => { info = i; $('message').maxLength = i.maxMessage; paintAccounts(); });
+  $('site').onchange = paintAccounts;
+
+  $('start').onclick = async () => {
+    const accounts = [...$('accs').querySelectorAll('input:checked')].map((x) => Number(x.value));
+    $('rows').textContent = '';
+    cells.clear();
+    for (const a of accounts) {
+      const tr = document.createElement('tr');
+      const name = document.createElement('td');
+      name.textContent = (info.accounts.find((x) => x.acc === a) || {}).label || t('common.account', { id: a });
+      const st = document.createElement('td');
+      tr.append(name, st);
+      $('rows').append(tr);
+      cells.set(a, st);
+      setStatus(a, t('lives.giveaway.step.queued'));
+    }
+    $('start').disabled = true;
+    $('msg').textContent = t('lives.giveaway.running');
+    try {
+      const res = await lg.start({ site: $('site').value, channel: $('channel').value, message: $('message').value, accounts });
+      if (res.error) { $('msg').textContent = t('lives.giveaway.err.' + res.error); return; }
+      for (const r of res.rows) {
+        setStatus(r.acc, r.ok ? t(r.followed ? 'lives.giveaway.result.okFollowed' : 'lives.giveaway.result.ok') : t('lives.giveaway.result.' + r.reason), r.ok ? 'ok' : 'bad');
+      }
+      $('msg').textContent = t('lives.giveaway.done', { ok: res.rows.filter((r) => r.ok).length, total: res.rows.length });
+    } finally {
+      $('start').disabled = false;
+    }
+  };
+</script>
+</body>
+</html>

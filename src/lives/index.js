@@ -12,6 +12,7 @@ const path = require('path');
 const { app, BrowserWindow, Menu, ipcMain, session } = require('electron');
 const cfgLib = require('./config');
 const optimize = require('./optimize');
+const giveaway = require('./giveaway');
 const greedy = require('./greedy');
 const { createPages } = require('./pages');
 const { createGuard, kind: bonusKind, kindName, time: bonusTime } = require('./guard');
@@ -1130,6 +1131,108 @@ function createLives({
     }));
   }
 
+  // ---- giveaway: the same keyword in the chat of one channel, from every chosen account ----
+  // One hidden window per account (its own session, so it is logged in as that account) loads the channel page. If the account
+  // does not follow the channel it follows first, then types the message with real input events and sends it; when the chat is
+  // locked (followers-only waiting time) it tries again until it goes through or the time runs out (giveaway.js).
+  const GIVEAWAY_SETTLE_MS = 6 * 1000; // the sites render the follow button and the chat box a few seconds after load
+  let giveawayBusy = false;
+
+  function giveawayDriver(acc, site, channel) {
+    let win = null;
+    const run = async (script) => { try { return await win.webContents.executeJavaScript(script, true); } catch { return null; } };
+    const readStatus = async () => { try { return JSON.parse(await run(giveaway.statusScript(site))); } catch { return null; } };
+    const pollStatus = async (until) => { // waits for the follow button and the chat box to render
+      let st = null;
+      for (let i = 0; i < 10; i++) {
+        st = await readStatus();
+        if (st && until(st)) break;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      return st;
+    };
+    return {
+      async load() {
+        win = new BrowserWindow({ show: false, width: 1100, height: 800, webPreferences: { partition: partitionOf(site, acc), backgroundThrottling: false } });
+        win.webContents.setAudioMuted(true);
+        win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+        const ok = await new Promise((resolve) => {
+          const timer = setTimeout(() => resolve(false), 30000);
+          win.webContents.once('did-fail-load', (_e, _c, _d, _u, main) => { if (main) { clearTimeout(timer); resolve(false); } });
+          win.webContents.once('did-finish-load', () => { clearTimeout(timer); resolve(true); });
+          win.loadURL(giveaway.CHANNEL_URLS[site](channel)).catch(() => resolve(false));
+        });
+        if (ok) await new Promise((r) => setTimeout(r, GIVEAWAY_SETTLE_MS));
+        return ok;
+      },
+      async status() {
+        const st = await pollStatus((x) => !x.login || (x.following !== null && x.input));
+        return st ?? { login: true, following: null, input: false };
+      },
+      async follow() {
+        if ((await run(giveaway.followScript(site))) !== 'clicked') return false;
+        await new Promise((r) => setTimeout(r, 3000));
+        return (await readStatus())?.following !== false;
+      },
+      async send(message) {
+        const wc = win.webContents;
+        wc.focus();
+        const f = await run(giveaway.focusScript(site));
+        if (f !== 'ok') return 'locked';
+        wc.insertText(message);
+        await new Promise((r) => setTimeout(r, 400));
+        for (const type of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type, keyCode: 'Return' });
+        await new Promise((r) => setTimeout(r, 2500));
+        if ((await run(giveaway.checkScript(site, message))) === 'sent') return 'sent';
+        await run(giveaway.focusScript(site)); // select what stayed in the box and drop it before the next attempt
+        wc.sendInputEvent({ type: 'keyDown', keyCode: 'Delete' });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: 'Delete' });
+        return 'locked';
+      },
+      close() { try { if (win && !win.isDestroyed()) win.destroy(); } catch {} },
+    };
+  }
+
+  // `req` = { site, channel, message, accounts: [id] }; `progress({ acc, label, step, extra })` and the returned rows
+  // [{ acc, label, ok, reason, followed }] let the window show what each account is doing.
+  async function runGiveaway(req = {}, progress = () => {}) {
+    const site = SITES[req.site] ? req.site : null;
+    const [channel] = cfgLib.parseChannels(req.channel);
+    const message = giveaway.cleanMessage(req.message);
+    const accs = [...new Set((Array.isArray(req.accounts) ? req.accounts : []).map(Number))].filter((a) => accountIds().includes(a));
+    if (!site || !channel || !message || !accs.length) return { error: 'invalid', rows: [] };
+    if (giveawayBusy) return { error: 'busy', rows: [] };
+    giveawayBusy = true;
+    try {
+      const rows = await Promise.all(accs.map(async (acc, i) => {
+        await new Promise((r) => setTimeout(r, i * 2500)); // staggered, so the accounts do not all hit the site at once
+        const driver = giveawayDriver(acc, site, channel);
+        try {
+          const res = await giveaway.enter(driver, message, { report: (step, extra) => progress({ acc, label: tag(acc), step, extra }) });
+          logLine(acc, site, `${channel}: ${t(res.ok ? 'lives.giveaway.log.ok' : 'lives.giveaway.log.fail', { reason: res.reason ?? '' })}`);
+          return { acc, label: tag(acc), ...res };
+        } catch (err) {
+          return { acc, label: tag(acc), ok: false, reason: 'error', followed: false };
+        } finally {
+          driver.close();
+        }
+      }));
+      return { site, channel, rows };
+    } finally {
+      giveawayBusy = false;
+    }
+  }
+
+  let giveawayWin = null;
+  function showGiveaway() {
+    if (giveawayWin && !giveawayWin.isDestroyed()) return giveawayWin.focus();
+    giveawayWin = new BrowserWindow({
+      width: 720, height: 640, title: t('lives.win.giveaway'), autoHideMenuBar: true,
+      webPreferences: { preload: PRELOAD('lives-giveaway.js') },
+    });
+    loadPage(giveawayWin.webContents, UI('lives-giveaway.html'));
+  }
+
   // As lives de um site no menu da conta: fechar cada aberta ou todas; reabrir cada fechada ou todas
   function liveItems(acc, site) {
     const c = cfg();
@@ -1174,6 +1277,7 @@ function createLives({
       { label: t('lives.menu.login'), submenu: SITE_ORDER.map((s) => ({ label: SITES[s].label, click: () => showLogin(acc, s) })) },
       { label: t('lives.menu.logout'), submenu: SITE_ORDER.map((s) => ({ label: SITES[s].label, click: () => logout(acc, s) })) },
       { type: 'separator' },
+      { label: t('lives.menu.giveaway'), click: showGiveaway },
       { label: t('lives.menu.details'), click: showDetails },
       { label: t('lives.menu.log'), click: showLog },
     );
@@ -1261,6 +1365,15 @@ function createLives({
     return out;
   }
   ipcMain.handle('lives:optimize', (_e, lists, keys) => optimizeChannels(lists, keys));
+  ipcMain.handle('lives:giveaway-info', async () => {
+    const c = cfg();
+    const accounts = [];
+    for (const acc of accountIds()) {
+      accounts.push({ acc, label: tag(acc), twitch: !!(await readTwitchLogin(acc)).token, kick: !!(await readKickToken(acc)) });
+    }
+    return { accounts, channels: { twitch: c.twitchChannels, kick: c.kickChannels }, maxMessage: giveaway.MAX_MESSAGE };
+  });
+  ipcMain.handle('lives:giveaway-start', (e, req) => runGiveaway(req, (p) => { try { e.sender.send('lives:giveaway-progress', p); } catch {} }));
   ipcMain.handle('lives:official-channels', () => officialChannels());
   ipcMain.handle('lives:config-save', (_e, raw) => {
     config.set(cfgLib.normalize(raw, { maxAccounts }));
@@ -1291,6 +1404,8 @@ function createLives({
     openChat,
     openAllChats,
     allChatsMenu,
+    runGiveaway,
+    showGiveaway,
     orderFor,
     reopenAll,
     migrateLogins,
