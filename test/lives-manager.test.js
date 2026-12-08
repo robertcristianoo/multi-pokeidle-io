@@ -298,6 +298,12 @@ app.whenReady().then(async () => {
     check(['Entrar', 'Sair', 'Detalhes', 'Registro'].every((x) => rotulos1.includes(x)), `menu da conta 1: entrar, sair, detalhes e registro (${rotulos1.join(' | ')})`);
     check(rotulos1.every((x) => x.split(' ').length <= 3), 'menu: itens curtos (até 3 palavras)');
     check(!lives.accountMenu(2).some((i) => /\(\d+\)/.test(i.label ?? '')), 'menu da conta desligada: sem as lives de site');
+    // general menu: open the chat of one stream in every account (one window each)
+    const allChats = lives.allChatsMenu();
+    check(allChats.length === 1 && allChats[0].submenu.length >= 1, 'general menu: one entry with a submenu per site');
+    const kickSub = allChats[0].submenu.find((s) => s.label === 'Kick');
+    check(!!kickSub && kickSub.submenu.some((i) => i.label.endsWith(' a')), 'general menu: the Kick submenu lists the channels');
+    check(lives.openAllChats('kick', '') === 0 && lives.openAllChats('nope', 'a') === 0, 'open all chats: invalid channel or site opens nothing');
     const antes1 = lives.open('kick', 1).join();
     slotIds = [1, 2];
     lives.toggleAccount(2);

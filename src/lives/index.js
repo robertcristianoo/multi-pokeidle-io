@@ -1071,6 +1071,65 @@ function createLives({
     note(acc, channel === null ? t('lives.reopen.all', { site: SITES[site].label }) : t('lives.reopen.one', { site: SITES[site].label, ch: channel }));
   }
 
+  // Quick access to a channel chat: a window already loaded on the channel, logged in as this account (its own session), so there
+  // is no need to log in, open the site, search or go through the favourites. One window per account and channel.
+  const CHAT_URLS = {
+    twitch: (ch) => `https://www.twitch.tv/popout/${encodeURIComponent(ch)}/chat?popout=`,
+    kick: (ch) => `https://kick.com/popout/${encodeURIComponent(ch)}/chat`,
+  };
+  const chatWins = new Map(); // `${acc}|${site}|${channel}` -> BrowserWindow
+  function openChat(acc, site, channel) {
+    const [ch] = cfgLib.parseChannels(channel);
+    if (!CHAT_URLS[site] || !ch) return;
+    const key = `${acc}|${site}|${ch}`;
+    const existing = chatWins.get(key);
+    if (existing && !existing.isDestroyed()) { existing.focus(); return; }
+    const win = new BrowserWindow({
+      width: 420, height: 760, title: t('lives.chat.title', { ch, site: SITES[site].label, tag: tag(acc) }), autoHideMenuBar: true,
+      webPreferences: { partition: partitionOf(site, acc) },
+    });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.on('closed', () => { if (chatWins.get(key) === win) chatWins.delete(key); });
+    chatWins.set(key, win);
+    win.loadURL(CHAT_URLS[site](ch)).catch(() => {});
+  }
+
+  // Opens the chat of one stream in every account, one window per account (each with its own session). Returns how many
+  // windows were requested.
+  function openAllChats(site, channel) {
+    const [ch] = cfgLib.parseChannels(channel);
+    if (!CHAT_URLS[site] || !ch) return 0;
+    const ids = accountIds();
+    for (const acc of ids) openChat(acc, site, ch);
+    return ids.length;
+  }
+
+  // The general menu entry: one submenu per site listing every channel of the lists (● live now); click opens its chat in all accounts.
+  function allChatsMenu() {
+    const c = cfg();
+    const sites = SITE_ORDER
+      .map((s) => ({
+        label: SITES[s].label,
+        submenu: (s === 'kick' ? c.kickChannels : c.twitchChannels).map((ch) => ({
+          label: `${liveNow[s][ch] === true ? '●' : '○'} ${ch}`,
+          click: () => openAllChats(s, ch),
+        })),
+      }))
+      .filter((x) => x.submenu.length);
+    return sites.length ? [{ label: t('lives.menu.chatAll'), toolTip: t('lives.menu.chatAllTip'), submenu: sites }] : [];
+  }
+
+  // The "Open chat" items of the account menu, one submenu per site: every channel of the list in the order this account opens
+  // them (subscribed first), marked with ★ (subscribed) and ● (live now); click opens its chat.
+  function chatItems(acc, site) {
+    const c = cfg();
+    const subs = new Set(c.subs[site][acc] ?? []);
+    return orderFor(c, site, acc).map((ch) => ({
+      label: `${subs.has(ch) ? '★' : '  '} ${liveNow[site][ch] === true ? '●' : '○'} ${ch}`,
+      click: () => openChat(acc, site, ch),
+    }));
+  }
+
   // As lives de um site no menu da conta: fechar cada aberta ou todas; reabrir cada fechada ou todas
   function liveItems(acc, site) {
     const c = cfg();
@@ -1105,6 +1164,11 @@ function createLives({
         .map((s) => ({ label: `${SITES[s].label} (${openOf(s, acc).length})`, toolTip: t('lives.menu.siteTip', { site: SITES[s].label }), submenu: liveItems(acc, s) }));
       if (sites.length) template.push({ type: 'separator' }, ...sites);
     }
+    const chats = SITE_ORDER
+      .map((s) => ({ s, items: chatItems(acc, s) }))
+      .filter(({ items }) => items.length)
+      .map(({ s, items }) => ({ label: SITES[s].label, toolTip: t('lives.menu.chatTip', { site: SITES[s].label }), submenu: items }));
+    if (chats.length) template.push({ type: 'separator' }, { label: t('lives.menu.chat'), submenu: chats });
     template.push(
       { type: 'separator' },
       { label: t('lives.menu.login'), submenu: SITE_ORDER.map((s) => ({ label: SITES[s].label, click: () => showLogin(acc, s) })) },
@@ -1224,6 +1288,9 @@ function createLives({
     toggleAccount,
     closeLive,
     reopenLive,
+    openChat,
+    openAllChats,
+    allChatsMenu,
     orderFor,
     reopenAll,
     migrateLogins,
