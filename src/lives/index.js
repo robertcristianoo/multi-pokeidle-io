@@ -12,6 +12,8 @@ const path = require('path');
 const { app, BrowserWindow, Menu, ipcMain, session } = require('electron');
 const cfgLib = require('./config');
 const optimize = require('./optimize');
+const giveaway = require('./giveaway');
+const greedy = require('./greedy');
 const { createPages } = require('./pages');
 const { createGuard, kind: bonusKind, kindName, time: bonusTime } = require('./guard');
 const twitchLive = require('./twitch-live');
@@ -36,6 +38,7 @@ const LIVE_CHECK_MS = 60 * 1000; // quem está no ar: quando uma live aberta cai
 const FIRST_REDEEM_MS = 60 * 1000; // o saldo, 1 min depois de abrir (as lives já assentaram)
 const PROBLEM_EVERY_MS = 10 * 60 * 1000;
 const SITE_ORDER = ['twitch', 'kick'];
+const OPTIMIZE_PARALLEL = 4; // channels read at the same time (optimizer and greedy scout)
 
 const sleepless = (p) => p.catch(() => {});
 
@@ -172,7 +175,7 @@ function createLives({
         for (const ch of kick) if (!(typeof liveNow.kick[ch] === 'boolean') && typeof game.get(ch) === 'boolean') liveNow.kick[ch] = game.get(ch);
       }
       for (const [ch, live] of Object.entries(twitchNow ?? {})) liveNow.twitch[ch] = live;
-      autoSortLists(c);
+      await scout();
       for (const acc of active) {
         if (twitchLogin.get(acc) === false && (await readTwitchLogin(acc)).token) twitchLogin.set(acc, true);
       }
@@ -184,16 +187,77 @@ function createLives({
     applyLives();
   }
 
-  // Com a opção ligada, reordena as listas por status (no ar primeiro) a cada conferência e guarda a ordem nova no config.
-  const lastLive = { twitch: {}, kick: {} };
-  function autoSortLists(c) {
-    const next = {};
-    for (const [site, key] of [['twitch', 'twitchChannels'], ['kick', 'kickChannels']]) {
-      const sorted = cfgLib.sortByStatus(c[key], liveNow[site], lastLive[site]);
-      if (c.autoSort && sorted.some((ch, i) => ch !== c[key][i])) next[key] = sorted;
-      for (const ch of c[key]) if (typeof liveNow[site][ch] === 'boolean') lastLive[site][ch] = liveNow[site][ch];
+  // The channels of a site in the order this account opens them. The base is the order saved in the settings (the user's priority,
+  // never changed here). Subscribed channels always come first. With the greedy option on (the default), the rest go by how few
+  // points are missing to the next redeem, so an hour watched is not spent on a channel that just redeemed while another is close
+  // to it; a channel that redeems falls back to the user's priority. Ties and unknown balances keep the user's priority.
+  function orderFor(c, site, acc) {
+    const saved = site === 'kick' ? c.kickChannels : c.twitchChannels;
+    const base = cfgLib.subsFirst(saved, c.subs[site][acc]);
+    const keys = rewardsOf(c, site, acc);
+    if (!c.greedy || !keys.length) return base;
+    const combo = c.comboAll[acc] === true;
+    const redeemer = redeemers[site].get(acc);
+    const known = (ch) => {
+      const own = redeemer?.info(ch);
+      const mem = pointsMemory.get(`${acc}|${site}|${ch}`);
+      if (own && own.points != null) return { points: own.points, cost: own.cost ?? mem?.cost ?? null, paused: own.paused };
+      return mem ? { points: mem.points, cost: mem.cost } : null;
+    };
+    return greedy.order(base, { subs: c.subs[site][acc], known, fallbackCost: greedy.standardCost(keys, site, combo) });
+  }
+
+  // The channel is known to lack the bonuses this account redeems (the redeemer's own read wins over an older outside read).
+  // Such a channel is never opened: it earns nothing that can be redeemed.
+  function lacksBonus(acc, site, ch) {
+    const own = redeemers[site].get(acc)?.info(ch);
+    if (own && own.points != null) return own.noBonus === true;
+    return pointsMemory.get(`${acc}|${site}|${ch}`)?.noBonus === true;
+  }
+  // The channels this account may open, in order: the ones that lack its bonus are dropped, and the ones not read yet go after the
+  // verified ones. Accounts with no bonus chosen (only the chest) keep the list as it is.
+  function openable(c, site, acc) {
+    const lim = c[site][acc];
+    const wanted = orderFor(c, site, acc).filter((ch) => !lim.closed.includes(ch));
+    if (!rewardsOf(c, site, acc).length) return wanted;
+    const ok = wanted.filter((ch) => !lacksBonus(acc, site, ch));
+    const read = (ch) => redeemers[site].get(acc)?.info(ch)?.points != null || pointsMemory.has(`${acc}|${site}|${ch}`);
+    return [...ok.filter(read), ...ok.filter((ch) => !read(ch))];
+  }
+
+  // Greedy order needs the balance of the live channels that are not open (they earn nothing while closed, so a balance read once
+  // stays valid): reads the ones nobody read yet (or read long ago) with the account login, a few per check.
+  const SCOUT_TTL_MS = 30 * 60 * 1000;
+  const SCOUT_MAX = 8;
+  const scouted = new Map(); // acc|site|channel -> when it was last read
+  async function scout() {
+    const c = cfg();
+    for (const acc of active) {
+      for (const site of SITE_ORDER) {
+        const keys = rewardsOf(c, site, acc);
+        const lim = c[site][acc];
+        if (!keys.length) continue;
+        const list = (site === 'kick' ? c.kickChannels : c.twitchChannels)
+          .filter((ch) => liveNow[site][ch] === true && !lim.closed.includes(ch) && !openOf(site, acc).includes(ch))
+          .filter((ch) => Date.now() - (scouted.get(`${acc}|${site}|${ch}`) ?? 0) > SCOUT_TTL_MS)
+          .slice(0, SCOUT_MAX);
+        if (!list.length) continue;
+        let token = null, device = null;
+        if (site === 'twitch') ({ token, device } = await readTwitchLogin(acc)); else token = await readKickToken(acc);
+        if (!token) continue;
+        for (let i = 0; i < list.length; i += OPTIMIZE_PARALLEL) {
+          await Promise.all(list.slice(i, i + OPTIMIZE_PARALLEL).map(async (ch) => {
+            scouted.set(`${acc}|${site}|${ch}`, Date.now());
+            try {
+              const read = site === 'kick'
+                ? await R.kickReadAsync(D.kickReadApi, ch, token, keys, sessionFetch(acc))
+                : await R.twitchReadAsync(D.twitchReadApi, ch, token, device, keys);
+              memorize(acc, site, ch, read, keys);
+            } catch {}
+          }));
+        }
+      }
     }
-    if (Object.keys(next).length) config.set({ ...config.get(), ...next });
   }
 
   // Deixa abertas, em cada conta, só as lives da Twitch e da Kick que estão no ar (até o limite da conta), na ordem da lista.
@@ -205,14 +269,14 @@ function createLives({
       // também não: o player sem login não rende pontos.
       if (Object.keys(liveNow.twitch).length > 0 || twitchLogin.get(acc) === false) {
         const lim = c.twitch[acc];
-        const wanted = c.twitchChannels.filter((ch) => !lim.closed.includes(ch));
+        const wanted = openable(c, 'twitch', acc);
         const now = twitchLogin.get(acc) === false ? [] : kickLive.pick(wanted, liveNow.twitch, cfgLib.slotsOf(lim, c.twitchLives), openOf('twitch', acc));
         swapNotice(acc, 'twitch', openOf('twitch', acc), now);
         open.twitch.set(acc, now);
       }
       if (Object.keys(liveNow.kick).length > 0) {
         const lim = c.kick[acc];
-        const wanted = c.kickChannels.filter((ch) => !lim.closed.includes(ch));
+        const wanted = openable(c, 'kick', acc);
         const now = kickLive.pick(wanted, liveNow.kick, cfgLib.slotsOf(lim, c.kickLives), openOf('kick', acc));
         swapNotice(acc, 'kick', openOf('kick', acc), now);
         open.kick.set(acc, now);
@@ -328,10 +392,17 @@ function createLives({
   const offlineCache = new Map(); // conta|site|canal -> { at, read }
   // Memória dos pontos de cada canal (das lives abertas e das leituras de fora): sabe onde há saldo quando precisar resgatar
   const pointsMemory = new Map(); // conta|site|canal -> { points, at }
-  const memorize = (acc, site, channel, read) => {
+  // `keys` = the bonuses the account redeems: the price of the redeem it waits for on this channel is kept with the balance (greedy order)
+  const memorize = (acc, site, channel, read, keys = []) => {
     try {
-      const p = JSON.parse(read)?.points;
-      if (Number.isInteger(p)) pointsMemory.set(`${acc}|${site}|${channel}`, { points: p, at: Date.now() });
+      const root = JSON.parse(read);
+      const p = root?.points;
+      if (Number.isInteger(p)) {
+        const cost = keys.length ? greedy.costOf(read, keys, cfg().comboAll[acc] === true) : null;
+        // The channel offers none of the chosen bonuses: it can never redeem for this account, so it must not be opened
+        const noBonus = keys.length > 0 && (root.error === 'canal sem o bônus' || (Array.isArray(root.options) && cost === null));
+        pointsMemory.set(`${acc}|${site}|${channel}`, { points: p, cost, noBonus, at: Date.now() });
+      }
     } catch {}
   };
   async function readOffline(acc, site, rewards, token, device) {
@@ -353,7 +424,7 @@ function createLives({
           : await R.twitchReadAsync(D.twitchReadApi, channel, token, device, rewards);
         hit = { at: Date.now(), read };
         offlineCache.set(key, hit);
-        memorize(acc, site, channel, read);
+        memorize(acc, site, channel, read, R.keysOf(rewards));
       }
       if (site === 'kick' ? kickReadProblem(hit.read) : failedRead(hit.read)) continue;
       out.push({ channel, read: hit.read });
@@ -391,7 +462,7 @@ function createLives({
       .filter((p) => p.info && Number.isInteger(p.info.points) && redeemer.spendable(p.channel, p.info.points))
       .map((p) => ({ channel: p.channel, points: p.info.points, options: p.info.options ?? [] }));
     const parsed = parse(reads);
-    for (const p of parsed) memorize(acc, site, p.channel, p.read);
+    for (const p of parsed) memorize(acc, site, p.channel, p.read, keys);
     const eligible = eligibleOf(parsed);
     const slotKey = `${acc}|${site}`;
     const ran = new Set();
@@ -1021,6 +1092,167 @@ function createLives({
     note(acc, channel === null ? t('lives.reopen.all', { site: SITES[site].label }) : t('lives.reopen.one', { site: SITES[site].label, ch: channel }));
   }
 
+  // Quick access to a channel chat: a window already loaded on the channel, logged in as this account (its own session), so there
+  // is no need to log in, open the site, search or go through the favourites. One window per account and channel.
+  const CHAT_URLS = {
+    twitch: (ch) => `https://www.twitch.tv/popout/${encodeURIComponent(ch)}/chat?popout=`,
+    kick: (ch) => `https://kick.com/popout/${encodeURIComponent(ch)}/chat`,
+  };
+  const chatWins = new Map(); // `${acc}|${site}|${channel}` -> BrowserWindow
+  function openChat(acc, site, channel) {
+    const [ch] = cfgLib.parseChannels(channel);
+    if (!CHAT_URLS[site] || !ch) return;
+    const key = `${acc}|${site}|${ch}`;
+    const existing = chatWins.get(key);
+    if (existing && !existing.isDestroyed()) { existing.focus(); return; }
+    const win = new BrowserWindow({
+      width: 420, height: 760, title: t('lives.chat.title', { ch, site: SITES[site].label, tag: tag(acc) }), autoHideMenuBar: true,
+      webPreferences: { partition: partitionOf(site, acc) },
+    });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.on('closed', () => { if (chatWins.get(key) === win) chatWins.delete(key); });
+    chatWins.set(key, win);
+    win.loadURL(CHAT_URLS[site](ch)).catch(() => {});
+  }
+
+  // Opens the chat of one stream in every account, one window per account (each with its own session). Returns how many
+  // windows were requested.
+  function openAllChats(site, channel) {
+    const [ch] = cfgLib.parseChannels(channel);
+    if (!CHAT_URLS[site] || !ch) return 0;
+    const ids = accountIds();
+    for (const acc of ids) openChat(acc, site, ch);
+    return ids.length;
+  }
+
+  // The general menu entry: one submenu per site listing every channel of the lists (● live now); click opens its chat in all accounts.
+  function allChatsMenu() {
+    const c = cfg();
+    const sites = SITE_ORDER
+      .map((s) => ({
+        label: SITES[s].label,
+        submenu: (s === 'kick' ? c.kickChannels : c.twitchChannels).map((ch) => ({
+          label: `${liveNow[s][ch] === true ? '●' : '○'} ${ch}`,
+          click: () => openAllChats(s, ch),
+        })),
+      }))
+      .filter((x) => x.submenu.length);
+    return sites.length ? [{ label: t('lives.menu.chatAll'), toolTip: t('lives.menu.chatAllTip'), submenu: sites }] : [];
+  }
+
+  // The "Open chat" items of the account menu, one submenu per site: every channel of the list in the order this account opens
+  // them (subscribed first), marked with ★ (subscribed) and ● (live now); click opens its chat.
+  function chatItems(acc, site) {
+    const c = cfg();
+    const subs = new Set(c.subs[site][acc] ?? []);
+    return orderFor(c, site, acc).map((ch) => ({
+      label: `${subs.has(ch) ? '★' : '  '} ${liveNow[site][ch] === true ? '●' : '○'} ${ch}`,
+      click: () => openChat(acc, site, ch),
+    }));
+  }
+
+  // ---- giveaway: the same keyword in the chat of one channel, from every chosen account ----
+  // One hidden window per account (its own session, so it is logged in as that account) loads the channel page. If the account
+  // does not follow the channel it follows first, then types the message with real input events and sends it; when the chat is
+  // locked (followers-only waiting time) it tries again until it goes through or the time runs out (giveaway.js).
+  const GIVEAWAY_SETTLE_MS = 6 * 1000; // the sites render the follow button and the chat box a few seconds after load
+  let giveawayBusy = false;
+
+  function giveawayDriver(acc, site, channel) {
+    let win = null;
+    const run = async (script) => { try { return await win.webContents.executeJavaScript(script, true); } catch { return null; } };
+    const readStatus = async () => { try { return JSON.parse(await run(giveaway.statusScript(site))); } catch { return null; } };
+    const pollStatus = async (until) => { // waits for the follow button and the chat box to render
+      let st = null;
+      for (let i = 0; i < 10; i++) {
+        st = await readStatus();
+        if (st && until(st)) break;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      return st;
+    };
+    return {
+      async load() {
+        win = new BrowserWindow({ show: false, width: 1100, height: 800, webPreferences: { partition: partitionOf(site, acc), backgroundThrottling: false } });
+        win.webContents.setAudioMuted(true);
+        win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+        const ok = await new Promise((resolve) => {
+          const timer = setTimeout(() => resolve(false), 30000);
+          win.webContents.once('did-fail-load', (_e, _c, _d, _u, main) => { if (main) { clearTimeout(timer); resolve(false); } });
+          win.webContents.once('did-finish-load', () => { clearTimeout(timer); resolve(true); });
+          win.loadURL(giveaway.CHANNEL_URLS[site](channel)).catch(() => resolve(false));
+        });
+        if (ok) await new Promise((r) => setTimeout(r, GIVEAWAY_SETTLE_MS));
+        return ok;
+      },
+      async status() {
+        const st = await pollStatus((x) => !x.login || (x.following !== null && x.input));
+        return st ?? { login: true, following: null, input: false };
+      },
+      async follow() {
+        if ((await run(giveaway.followScript(site))) !== 'clicked') return false;
+        await new Promise((r) => setTimeout(r, 3000));
+        return (await readStatus())?.following !== false;
+      },
+      async send(message) {
+        const wc = win.webContents;
+        wc.focus();
+        const f = await run(giveaway.focusScript(site));
+        if (f !== 'ok') return 'locked';
+        wc.insertText(message);
+        await new Promise((r) => setTimeout(r, 400));
+        for (const type of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type, keyCode: 'Return' });
+        await new Promise((r) => setTimeout(r, 2500));
+        if ((await run(giveaway.checkScript(site, message))) === 'sent') return 'sent';
+        await run(giveaway.focusScript(site)); // select what stayed in the box and drop it before the next attempt
+        wc.sendInputEvent({ type: 'keyDown', keyCode: 'Delete' });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: 'Delete' });
+        return 'locked';
+      },
+      close() { try { if (win && !win.isDestroyed()) win.destroy(); } catch {} },
+    };
+  }
+
+  // `req` = { site, channel, message, accounts: [id] }; `progress({ acc, label, step, extra })` and the returned rows
+  // [{ acc, label, ok, reason, followed }] let the window show what each account is doing.
+  async function runGiveaway(req = {}, progress = () => {}) {
+    const site = SITES[req.site] ? req.site : null;
+    const [channel] = cfgLib.parseChannels(req.channel);
+    const message = giveaway.cleanMessage(req.message);
+    const accs = [...new Set((Array.isArray(req.accounts) ? req.accounts : []).map(Number))].filter((a) => accountIds().includes(a));
+    if (!site || !channel || !message || !accs.length) return { error: 'invalid', rows: [] };
+    if (giveawayBusy) return { error: 'busy', rows: [] };
+    giveawayBusy = true;
+    try {
+      const rows = await Promise.all(accs.map(async (acc, i) => {
+        await new Promise((r) => setTimeout(r, i * 2500)); // staggered, so the accounts do not all hit the site at once
+        const driver = giveawayDriver(acc, site, channel);
+        try {
+          const res = await giveaway.enter(driver, message, { report: (step, extra) => progress({ acc, label: tag(acc), step, extra }) });
+          logLine(acc, site, `${channel}: ${t(res.ok ? 'lives.giveaway.log.ok' : 'lives.giveaway.log.fail', { reason: res.reason ?? '' })}`);
+          return { acc, label: tag(acc), ...res };
+        } catch (err) {
+          return { acc, label: tag(acc), ok: false, reason: 'error', followed: false };
+        } finally {
+          driver.close();
+        }
+      }));
+      return { site, channel, rows };
+    } finally {
+      giveawayBusy = false;
+    }
+  }
+
+  let giveawayWin = null;
+  function showGiveaway() {
+    if (giveawayWin && !giveawayWin.isDestroyed()) return giveawayWin.focus();
+    giveawayWin = new BrowserWindow({
+      width: 720, height: 640, title: t('lives.win.giveaway'), autoHideMenuBar: true,
+      webPreferences: { preload: PRELOAD('lives-giveaway.js') },
+    });
+    loadPage(giveawayWin.webContents, UI('lives-giveaway.html'));
+  }
+
   // As lives de um site no menu da conta: fechar cada aberta ou todas; reabrir cada fechada ou todas
   function liveItems(acc, site) {
     const c = cfg();
@@ -1055,11 +1287,17 @@ function createLives({
         .map((s) => ({ label: `${SITES[s].label} (${openOf(s, acc).length})`, toolTip: t('lives.menu.siteTip', { site: SITES[s].label }), submenu: liveItems(acc, s) }));
       if (sites.length) template.push({ type: 'separator' }, ...sites);
     }
+    const chats = SITE_ORDER
+      .map((s) => ({ s, items: chatItems(acc, s) }))
+      .filter(({ items }) => items.length)
+      .map(({ s, items }) => ({ label: SITES[s].label, toolTip: t('lives.menu.chatTip', { site: SITES[s].label }), submenu: items }));
+    if (chats.length) template.push({ type: 'separator' }, { label: t('lives.menu.chat'), submenu: chats });
     template.push(
       { type: 'separator' },
       { label: t('lives.menu.login'), submenu: SITE_ORDER.map((s) => ({ label: SITES[s].label, click: () => showLogin(acc, s) })) },
       { label: t('lives.menu.logout'), submenu: SITE_ORDER.map((s) => ({ label: SITES[s].label, click: () => logout(acc, s) })) },
       { type: 'separator' },
+      { label: t('lives.menu.giveaway'), click: showGiveaway },
       { label: t('lives.menu.details'), click: showDetails },
       { label: t('lives.menu.log'), click: showLog },
     );
@@ -1120,8 +1358,7 @@ function createLives({
   // that site) and ranks the channels by price, cheapest first; channels with the cheap bonus disabled or more expensive go last.
   // `lists` = { twitch: [channel], kick: [channel] } as shown in the window (maybe unsaved); `keys` = { twitch: [bonus], kick: [bonus] }.
   // Returns { twitch, kick } with { acc, order, rows, keys } or { error } per site. Reads only: nothing is redeemed or saved.
-  const OPTIMIZE_PARALLEL = 4;
-  async function optimizeChannels(lists = {}, keys = {}) {
+    async function optimizeChannels(lists = {}, keys = {}) {
     const out = {};
     for (const site of SITE_ORDER) {
       const channels = cfgLib.parseChannels(lists[site]);
@@ -1148,6 +1385,15 @@ function createLives({
     return out;
   }
   ipcMain.handle('lives:optimize', (_e, lists, keys) => optimizeChannels(lists, keys));
+  ipcMain.handle('lives:giveaway-info', async () => {
+    const c = cfg();
+    const accounts = [];
+    for (const acc of accountIds()) {
+      accounts.push({ acc, label: tag(acc), twitch: !!(await readTwitchLogin(acc)).token, kick: !!(await readKickToken(acc)) });
+    }
+    return { accounts, channels: { twitch: c.twitchChannels, kick: c.kickChannels }, maxMessage: giveaway.MAX_MESSAGE };
+  });
+  ipcMain.handle('lives:giveaway-start', (e, req) => runGiveaway(req, (p) => { try { e.sender.send('lives:giveaway-progress', p); } catch {} }));
   ipcMain.handle('lives:official-channels', () => officialChannels());
   ipcMain.handle('lives:config-save', (_e, raw) => {
     config.set(cfgLib.normalize(raw, { maxAccounts }));
@@ -1175,6 +1421,12 @@ function createLives({
     toggleAccount,
     closeLive,
     reopenLive,
+    openChat,
+    openAllChats,
+    allChatsMenu,
+    runGiveaway,
+    showGiveaway,
+    orderFor,
     reopenAll,
     migrateLogins,
     log: rlog,

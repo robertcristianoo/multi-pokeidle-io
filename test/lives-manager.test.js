@@ -50,6 +50,9 @@ app.whenReady().then(async () => {
     check(cfgLib.sortByStatus(['b', 'd', 'a', 'c'], { a: true, b: true, c: false, d: true }, { a: false, b: true, c: false, d: true }).join() === 'b,d,a,c', 'ordenar por status: quem ficou no ar vai para o fim dos no ar');
     check(cfgLib.sortByStatus(['b', 'd', 'a', 'c'], { a: false, b: false, c: false, d: true }, { a: true, b: true, c: false, d: true }).join() === 'd,b,a,c', 'ordenar por status: quem caiu desce, logo abaixo dos no ar');
     check(cfgLib.sortByStatus(['b', 'a'], { a: null, b: null }, { a: true, b: false }).join() === 'a,b', 'ordenar por status: sem resposta vale o que era');
+    check(cfgLib.subsFirst(['a', 'b', 'c', 'd'], ['d', 'b']).join() === 'b,d,a,c', 'subs: canais sub vão primeiro, mantendo a ordem salva dentro de cada grupo');
+    const sn = cfgLib.normalize({ subs: { twitch: { 1: ['B', 'b', 'x y'], 9: ['z'] }, kick: { 2: [] } } });
+    check(sn.subs.twitch[1].join() === 'b,x,y' && !sn.subs.twitch[9] && !sn.subs.kick[2], 'config: subs por conta, em minúsculo, sem repetidos e só das contas válidas');
     check(cfgLib.normalize({ autoSort: true }).autoSort === true && cfgLib.normalize({}).autoSort === false, 'config: autoSort liga só quando true');
 
     // ---- guarda do bônus ----
@@ -77,6 +80,7 @@ app.whenReady().then(async () => {
     const hits = [];
     let points = 400;
     let extraRewards = false; // o Captura aparece no canal (combo de dois bônus)
+    const noBonusCh = new Set(); // canais da Kick sem nenhum bônus do PokeIdle
     let kickFails = false; // a API da Kick recusa a leitura sem a página (403)
     const CAPTURA = { id: 'rc', title: 'Bônus de Captura 1h PokeIdle', description: 'pokeidle', cost: 500, is_enabled: true, is_paused: false };
     server = http.createServer((req, res) => {
@@ -85,7 +89,7 @@ app.whenReady().then(async () => {
       const send = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
       if (kickFails && m?.[2] === '/points') { res.writeHead(403); return res.end('{}'); }
       if (m?.[2] === '/points') return send({ data: { points: m[1] === 'rico' ? 900 : points } });
-      if (m?.[2] === '/rewards') return send({ data: extraRewards ? [...rewards('XP'), CAPTURA] : rewards('XP') });
+      if (m?.[2] === '/rewards') return send({ data: noBonusCh.has(m[1]) ? [] : extraRewards ? [...rewards('XP'), CAPTURA] : rewards('XP') });
       res.writeHead(404); res.end('{}');
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -266,6 +270,22 @@ app.whenReady().then(async () => {
     for (const k of Object.keys(kickOn)) delete kickOn[k];
     store = { ...store, kickChannels: ['off', 'a', 'b', 'c'] };
 
+    // a channel without the chosen bonus is never opened (it has first priority in the list but earns nothing to redeem)
+    noBonusCh.add('z');
+    store = { ...store, kickChannels: ['z', 'a', 'b', 'c'] };
+    lives.reopenAll();
+    await lives.syncAccounts();
+    await lives.checkLives();
+    check(lives.open('kick', 1).join() === 'a,b', `sem o bônus: o canal z não abre, o próximo da lista entra (${lives.open('kick', 1).join()})`);
+    noBonusCh.delete('z');
+    kickOn.a = false;
+    kickOn.b = false;
+    await lives.checkLives();
+    check(!lives.open('kick', 1).includes('z'), `sem o bônus: uma troca por queda também não abre z (${lives.open('kick', 1).join()})`);
+    delete kickOn.a;
+    delete kickOn.b;
+    store = { ...store, kickChannels: ['off', 'a', 'b', 'c'] };
+
     // a lista oficial que o jogo informa (no ar e offline), lida da conta ligada
     summary = { connected: true, kick: { linked: true, left: {}, channels: [{ login: 'axt', live: true }, { login: 'cogu', live: false }] }, twitch: { linked: true, left: {}, channels: [{ login: 'rodil', live: false }] } };
     const off = await lives.officialChannels();
@@ -295,6 +315,12 @@ app.whenReady().then(async () => {
     check(['Entrar', 'Sair', 'Detalhes', 'Registro'].every((x) => rotulos1.includes(x)), `menu da conta 1: entrar, sair, detalhes e registro (${rotulos1.join(' | ')})`);
     check(rotulos1.every((x) => x.split(' ').length <= 3), 'menu: itens curtos (até 3 palavras)');
     check(!lives.accountMenu(2).some((i) => /\(\d+\)/.test(i.label ?? '')), 'menu da conta desligada: sem as lives de site');
+    // general menu: open the chat of one stream in every account (one window each)
+    const allChats = lives.allChatsMenu();
+    check(allChats.length === 1 && allChats[0].submenu.length >= 1, 'general menu: one entry with a submenu per site');
+    const kickSub = allChats[0].submenu.find((s) => s.label === 'Kick');
+    check(!!kickSub && kickSub.submenu.some((i) => i.label.endsWith(' a')), 'general menu: the Kick submenu lists the channels');
+    check(lives.openAllChats('kick', '') === 0 && lives.openAllChats('nope', 'a') === 0, 'open all chats: invalid channel or site opens nothing');
     const antes1 = lives.open('kick', 1).join();
     slotIds = [1, 2];
     lives.toggleAccount(2);

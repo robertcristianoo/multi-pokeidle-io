@@ -714,6 +714,7 @@ function createWindow() {
       // Lives (geral): configurar as lives de todas as contas e o painel de Pontos, no mesmo botão
       lives: () => [
         { label: t('toolbar.menu.configLives'), click: () => livesCtl?.showConfig() },
+        ...(livesCtl?.allChatsMenu() ?? []),
         { label: t('toolbar.menu.points'), click: () => pointsCtl?.showAccounts(null) },
       ],
     },
