@@ -207,6 +207,24 @@ function createLives({
     return greedy.order(base, { subs: c.subs[site][acc], known, fallbackCost: greedy.standardCost(keys, site, combo) });
   }
 
+  // The channel is known to lack the bonuses this account redeems (the redeemer's own read wins over an older outside read).
+  // Such a channel is never opened: it earns nothing that can be redeemed.
+  function lacksBonus(acc, site, ch) {
+    const own = redeemers[site].get(acc)?.info(ch);
+    if (own && own.points != null) return own.noBonus === true;
+    return pointsMemory.get(`${acc}|${site}|${ch}`)?.noBonus === true;
+  }
+  // The channels this account may open, in order: the ones that lack its bonus are dropped, and the ones not read yet go after the
+  // verified ones. Accounts with no bonus chosen (only the chest) keep the list as it is.
+  function openable(c, site, acc) {
+    const lim = c[site][acc];
+    const wanted = orderFor(c, site, acc).filter((ch) => !lim.closed.includes(ch));
+    if (!rewardsOf(c, site, acc).length) return wanted;
+    const ok = wanted.filter((ch) => !lacksBonus(acc, site, ch));
+    const read = (ch) => redeemers[site].get(acc)?.info(ch)?.points != null || pointsMemory.has(`${acc}|${site}|${ch}`);
+    return [...ok.filter(read), ...ok.filter((ch) => !read(ch))];
+  }
+
   // Greedy order needs the balance of the live channels that are not open (they earn nothing while closed, so a balance read once
   // stays valid): reads the ones nobody read yet (or read long ago) with the account login, a few per check.
   const SCOUT_TTL_MS = 30 * 60 * 1000;
@@ -214,7 +232,6 @@ function createLives({
   const scouted = new Map(); // acc|site|channel -> when it was last read
   async function scout() {
     const c = cfg();
-    if (!c.greedy) return;
     for (const acc of active) {
       for (const site of SITE_ORDER) {
         const keys = rewardsOf(c, site, acc);
@@ -252,14 +269,14 @@ function createLives({
       // também não: o player sem login não rende pontos.
       if (Object.keys(liveNow.twitch).length > 0 || twitchLogin.get(acc) === false) {
         const lim = c.twitch[acc];
-        const wanted = orderFor(c, 'twitch', acc).filter((ch) => !lim.closed.includes(ch));
+        const wanted = openable(c, 'twitch', acc);
         const now = twitchLogin.get(acc) === false ? [] : kickLive.pick(wanted, liveNow.twitch, cfgLib.slotsOf(lim, c.twitchLives), openOf('twitch', acc));
         swapNotice(acc, 'twitch', openOf('twitch', acc), now);
         open.twitch.set(acc, now);
       }
       if (Object.keys(liveNow.kick).length > 0) {
         const lim = c.kick[acc];
-        const wanted = orderFor(c, 'kick', acc).filter((ch) => !lim.closed.includes(ch));
+        const wanted = openable(c, 'kick', acc);
         const now = kickLive.pick(wanted, liveNow.kick, cfgLib.slotsOf(lim, c.kickLives), openOf('kick', acc));
         swapNotice(acc, 'kick', openOf('kick', acc), now);
         open.kick.set(acc, now);
@@ -378,10 +395,13 @@ function createLives({
   // `keys` = the bonuses the account redeems: the price of the redeem it waits for on this channel is kept with the balance (greedy order)
   const memorize = (acc, site, channel, read, keys = []) => {
     try {
-      const p = JSON.parse(read)?.points;
+      const root = JSON.parse(read);
+      const p = root?.points;
       if (Number.isInteger(p)) {
         const cost = keys.length ? greedy.costOf(read, keys, cfg().comboAll[acc] === true) : null;
-        pointsMemory.set(`${acc}|${site}|${channel}`, { points: p, cost, at: Date.now() });
+        // The channel offers none of the chosen bonuses: it can never redeem for this account, so it must not be opened
+        const noBonus = keys.length > 0 && (root.error === 'canal sem o bônus' || (Array.isArray(root.options) && cost === null));
+        pointsMemory.set(`${acc}|${site}|${channel}`, { points: p, cost, noBonus, at: Date.now() });
       }
     } catch {}
   };

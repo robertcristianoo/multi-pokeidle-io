@@ -362,7 +362,7 @@ function createRedeemer({ site, log = () => {}, now = () => Date.now() }) {
     // What the greedy order needs of a channel: the last balance, the price of the bonus and whether it is paused (nulls before the first read)
     info(ch) {
       const c = channels.get(ch);
-      return { points: c?.points ?? null, cost: c?.cost ?? null, paused: c?.paused === true };
+      return { points: c?.points ?? null, cost: c?.cost ?? null, paused: c?.paused === true, noBonus: c?.noBonus === true };
     },
 
     // Só o saldo do canal, com o custo do bônus ("230/300"; "" antes da primeira leitura)
@@ -488,6 +488,7 @@ function createRedeemer({ site, log = () => {}, now = () => Date.now() }) {
         // Sem bônus escolhido (só o baú) ou o canal sem o bônus: só o saldo.
         c.points = points;
         c.paused = false;
+        c.noBonus = error === 'canal sem o bônus';
         c.text = tl('lives.rd.pointsOnly', { points, bonus }) + (error !== null ? `, ${errText(error)}` : '');
         block(ch, c, points, error === 'canal sem o bônus' ? tl('lives.rd.noBonusReason') : null);
         return note;
@@ -502,6 +503,7 @@ function createRedeemer({ site, log = () => {}, now = () => Date.now() }) {
       c.cost = cost;
       c.points = points;
       c.paused = paused;
+      c.noBonus = false;
       c.unansweredAt = null;
       // O de 1 h pausado no canal: está no mais barato liberado (3, 5 ou 10 h).
       const skipped = cheapest !== null && cheapest < cost ? tl('lives.rd.skipped', { cheapest }) : '';

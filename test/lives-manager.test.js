@@ -80,6 +80,7 @@ app.whenReady().then(async () => {
     const hits = [];
     let points = 400;
     let extraRewards = false; // o Captura aparece no canal (combo de dois bônus)
+    const noBonusCh = new Set(); // canais da Kick sem nenhum bônus do PokeIdle
     let kickFails = false; // a API da Kick recusa a leitura sem a página (403)
     const CAPTURA = { id: 'rc', title: 'Bônus de Captura 1h PokeIdle', description: 'pokeidle', cost: 500, is_enabled: true, is_paused: false };
     server = http.createServer((req, res) => {
@@ -88,7 +89,7 @@ app.whenReady().then(async () => {
       const send = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
       if (kickFails && m?.[2] === '/points') { res.writeHead(403); return res.end('{}'); }
       if (m?.[2] === '/points') return send({ data: { points: m[1] === 'rico' ? 900 : points } });
-      if (m?.[2] === '/rewards') return send({ data: extraRewards ? [...rewards('XP'), CAPTURA] : rewards('XP') });
+      if (m?.[2] === '/rewards') return send({ data: noBonusCh.has(m[1]) ? [] : extraRewards ? [...rewards('XP'), CAPTURA] : rewards('XP') });
       res.writeHead(404); res.end('{}');
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -267,6 +268,22 @@ app.whenReady().then(async () => {
     check(lives.open('kick', 1).join() === 'a,b', `a voltou: a prioridade da lista manda (${lives.open('kick', 1).join()})`);
     kickOn.a = true;
     for (const k of Object.keys(kickOn)) delete kickOn[k];
+    store = { ...store, kickChannels: ['off', 'a', 'b', 'c'] };
+
+    // a channel without the chosen bonus is never opened (it has first priority in the list but earns nothing to redeem)
+    noBonusCh.add('z');
+    store = { ...store, kickChannels: ['z', 'a', 'b', 'c'] };
+    lives.reopenAll();
+    await lives.syncAccounts();
+    await lives.checkLives();
+    check(lives.open('kick', 1).join() === 'a,b', `sem o bônus: o canal z não abre, o próximo da lista entra (${lives.open('kick', 1).join()})`);
+    noBonusCh.delete('z');
+    kickOn.a = false;
+    kickOn.b = false;
+    await lives.checkLives();
+    check(!lives.open('kick', 1).includes('z'), `sem o bônus: uma troca por queda também não abre z (${lives.open('kick', 1).join()})`);
+    delete kickOn.a;
+    delete kickOn.b;
     store = { ...store, kickChannels: ['off', 'a', 'b', 'c'] };
 
     // a lista oficial que o jogo informa (no ar e offline), lida da conta ligada
