@@ -96,29 +96,19 @@
       const a = ancora();
       if (!a) { botao.hidden = true; return; }
       botao.hidden = false;
-      if (a.modo === 'padrao') {
-        botao.classList.remove('pih-fixo');
-        botao.style.left = botao.style.top = botao.style.width = '';
-        const cab = a.card.parentElement?.querySelector(':scope > .painel-cab');
-        if (cab) {
-          // ícone pequeno no cabeçalho "Em campo", antes dos botões + e chat do jogo
-          botao.classList.remove('pih-barra');
-          botao.classList.add('pih-icone');
-          if (!botao.querySelector('svg')) botao.innerHTML = ICONE_CAB;
-          const ref = cab.querySelector('#btn-refino-pk, #btn-compartilhar-pk');
-          if (botao.parentElement !== cab || (ref && botao.nextElementSibling !== ref)) { if (ref) cab.insertBefore(botao, ref); else cab.append(botao); }
-        } else {
-          botao.classList.add('pih-barra');
-          if (a.card.previousElementSibling !== botao) a.card.before(botao);
-        }
-      } else {
-        // Reserva: flutua logo acima do ponto que o jogador apontou.
+      botao.classList.remove('pih-fixo');
+      botao.style.left = botao.style.top = botao.style.width = '';
+      const cab = a.card.parentElement?.querySelector(':scope > .painel-cab');
+      if (cab) {
+        // ícone pequeno no cabeçalho "Em campo", antes dos botões + e chat do jogo
         botao.classList.remove('pih-barra');
-        botao.classList.add('pih-fixo');
-        if (botao.parentElement !== document.body) document.body.appendChild(botao);
-        const r = a.el.getBoundingClientRect();
-        botao.style.left = `${r.left}px`;
-        botao.style.top = `${Math.max(4, r.top - botao.offsetHeight - 6)}px`;
+        botao.classList.add('pih-icone');
+        if (!botao.querySelector('svg')) botao.innerHTML = ICONE_CAB;
+        const ref = cab.querySelector('#btn-refino-pk, #btn-compartilhar-pk');
+        if (botao.parentElement !== cab || (ref && botao.nextElementSibling !== ref)) { if (ref) cab.insertBefore(botao, ref); else cab.append(botao); }
+      } else {
+        botao.classList.add('pih-barra');
+        if (a.card.previousElementSibling !== botao) a.card.before(botao);
       }
     });
   }
