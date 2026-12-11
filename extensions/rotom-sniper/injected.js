@@ -217,16 +217,16 @@
     rules: [],
     globalConfig: {
       snipeAnyShiny: false,
-      maxPriceShinyGold: 50000,
+      maxPriceShinyGold: 0,
       maxPriceShinyGems: 0,
       maxPriceShinyDiamonds: 0,
       snipeAnyP5: false,
-      maxPriceP5Gold: 100000,
+      maxPriceP5Gold: 0,
       maxPriceP5Gems: 0,
       maxPriceP5Diamonds: 0,
       snipeByNote: false,
       minNote: 7.0,
-      maxPriceNoteGold: 50000,
+      maxPriceNoteGold: 0,
       maxPriceNoteGems: 0,
       maxPriceNoteDiamonds: 0,
       ignoreOutland: false, // Radar global ignora variantes Outland (speciesId #2001+; legado 10501+)
@@ -271,6 +271,89 @@
       timers.forEach(t => clearTimeout(t));
       delete sniperState.scheduledOffers[offerId];
     }
+  }
+
+  // Estado extra (v1.5.7): sorteio da liberação
+  sniperState.pendingSorteio = {};
+  sniperState.offerNames = {};
+
+  /**
+   * Teto ATUAL de uma ordem, lido da regra/radar no momento do disparo (não do instante em que o
+   * anúncio foi visto): se o jogador baixou o teto durante o cooldown, a ordem agendada respeita.
+   * 0 = sem teto válido (a ordem é bloqueada).
+   */
+  const gemsOf = (o, base) => Number(o[base + 'Gems'] !== undefined ? o[base + 'Gems'] : (o[base + 'Diamonds'] || 0));
+  const FILTROS_RADAR = { shiny: ['snipeAnyShiny', 'maxPriceShiny'], p5: ['snipeAnyP5', 'maxPriceP5'], note: ['snipeByNote', 'maxPriceNote'] };
+
+  /**
+   * Teto do radar para os filtros em que o Pokémon entrou (ex.: 'p5,note'). Com mais de um filtro vale o
+   * MENOR teto: um P5 nunca passa do teto do P5 só porque também é shiny ou tem nota alta (v1.5.9).
+   * Filtro desligado ou sem teto nesta moeda não entra na conta. 0 = sem teto (não compra).
+   */
+  function tetoDoRadar(kinds, isGoldOrder) {
+    const g = sniperState.globalConfig || {};
+    let teto = 0;
+    String(kinds || '').split(',').forEach(k => {
+      const m = FILTROS_RADAR[k];
+      if (!m || !g[m[0]]) return;
+      const v = isGoldOrder ? Number(g[m[1] + 'Gold'] || 0) : gemsOf(g, m[1]);
+      if (v > 0 && (teto === 0 || v < teto)) teto = v;
+    });
+    return teto;
+  }
+
+  function tetoAtual(ruleId, kind, isGoldOrder) {
+    if (ruleId) {
+      const r = (sniperState.rules || []).find(x => String(x.id) === String(ruleId));
+      if (!r || !r.active) return 0;
+      return isGoldOrder ? Number(r.maxPriceGold || 0) : gemsOf(r, 'maxPrice');
+    }
+    return tetoDoRadar(kind, isGoldOrder);
+  }
+
+  // Nome da regra x nome do anúncio, sem acento e sem caixa. Vale o nome igual ou o nome seguido de
+  // variação ("Pikachu (Outland)"); "Mew" não pega "Mewtwo" e "Poção" não pega "Super Poção" (v1.5.9).
+  const normNome = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  function nomeBate(alvo, nome) {
+    const a = normNome(alvo), n = normNome(nome);
+    if (!a || !n) return false;
+    return n === a || n.startsWith(a + ' ') || n.startsWith(a + '(') || n.startsWith(a + '-');
+  }
+
+  const novoLogId = () => 'log_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4);
+
+  /** Eventos do Sorteio da liberação (jogo v1.460+): k 'mktSorteio', fase entrou / lista / fim. */
+  function tratarSorteio(e) {
+    const id = Number(e && e.id);
+    if (!id) return;
+    const nome = sniperState.offerNames[id] || `Anúncio #${id}`;
+    if (e.fase === 'entrou') {
+      if (sniperState.pendingSorteio[id]) return;
+      sniperState.pendingSorteio[id] = Date.now();
+      clearOfferTimers(id); // 1 pedido por jogador: os reforços não servem mais
+      emitSniperLog({
+        id: novoLogId(), timestamp: Date.now(), targetName: nome, offerId: id,
+        status: 'NO SORTEIO',
+        details: `Pedido no sorteio da liberação (${Number(e.total) || 1} na disputa) · quem não leva não paga`
+      });
+      return;
+    }
+    if (e.fase !== 'fim') return;
+    delete sniperState.pendingSorteio[id];
+    sniperState.confirmedOffers[id] = true;
+    clearOfferTimers(id);
+    if (e.ok) {
+      emitSniperLog({
+        id: novoLogId(), timestamp: Date.now(), targetName: nome, offerId: id,
+        status: 'CONFIRMADO', details: `✅ Levou no sorteio da liberação${e.descricao ? ': ' + e.descricao : ''}`
+      });
+      return;
+    }
+    emitSniperLog({
+      id: novoLogId(), timestamp: Date.now(), targetName: nome, offerId: id,
+      status: e.perdeu ? 'PERDEU SORTEIO' : 'RECUSADO',
+      details: e.perdeu ? 'Outro jogador levou no sorteio · nada foi cobrado' : `Pedido não passou no sorteio: ${e.msg || 'motivo não informado'}`
+    });
   }
 
   // Carrega catálogo canônico
@@ -324,7 +407,7 @@
   // ── O nome que o jogo MOSTRA ──
   //
   // O jogo não exibe o `name` cru do catálogo: a função `nomeItem` do cliente traduz os itens dele
-  // (fragmentos, Name Tag, caixas, ovos, Mystic Ticket), monta "Shiny Stone {tipo}",
+  // (fragmentos, Name Tag, Exp. Share, caixas, ovos, Mystic Ticket), monta "Shiny Stone {tipo}",
   // "Casa Rara", "Bicicleta Lendária", "Skin {nome}", e só no resto acerta as maiúsculas do inglês.
   // Aqui a mesma regra roda com os MÓDULOS do próprio jogo (tradução no idioma do jogador), importados
   // pelo endereço do site: este script vem de chrome-extension://, e um caminho relativo iria para lá.
@@ -346,7 +429,7 @@
       const chaves = {
         70010: 'item.escapeRope', 70011: 'item.fragmentoChave', 70012: 'item.fragmentoShiny',
         70013: 'item.fragmentoBicicleta', 70014: 'item.fragmentoMega', 70015: 'item.fragmentoMegaShiny',
-        70016: 'item.nameTag',
+        70016: 'item.nameTag', 70050: 'item.xpShareHeld',
         70060: 'caixas.nome.fundador', 70061: 'caixas.nome.cofundador',
       };
       if (mistico && mistico.MYSTIC_TICKET_ID) chaves[mistico.MYSTIC_TICKET_ID] = 'item.mysticTicket';
@@ -639,34 +722,47 @@
     } catch (e) {}
   }
 
-  function executeBuyOrder(offerId, buyQty, preco, moeda, targetName, ruleId, ruleDesc, seller, isRetry = false) {
+  function executeBuyOrder(offerId, buyQty, preco, moeda, targetName, ruleId, ruleDesc, seller, isRetry = false, opts = {}) {
     if (!sniperState.enabled) {
       console.log(`[Rotom Sniper]: Compra cancelada para #${offerId} (${targetName}): Auto-Sniper está desativado.`);
       return;
     }
     if (sniperState.confirmedOffers[offerId]) return;
 
-    // VALIDAÇÃO FINAL ESTREITA CONTRA GASTO INDEVIDO DE GEMAS:
     const mClean = String(moeda || 'gold').toLowerCase();
     const isOrderGems = (mClean === 'orb' || mClean === 'orbs' || mClean === 'gemas' || mClean === 'gema' || mClean === 'gems' || mClean === 'pontos' || mClean === 'diamante');
-    if (isOrderGems) {
-      let allowedGemsCeiling = 0;
-      if (ruleId && sniperState.rules && sniperState.rules.length > 0) {
-        const foundRule = sniperState.rules.find(r => String(r.id) === String(ruleId) || r.targetName === targetName);
-        if (foundRule) {
-          allowedGemsCeiling = Number(foundRule.maxPriceGems !== undefined ? foundRule.maxPriceGems : (foundRule.maxPriceDiamonds || 0));
-        }
-      } else {
-        // Radar Global de Pokémon:
-        const gCfg = sniperState.globalConfig;
-        const shinyGems = gCfg.snipeAnyShiny ? Number(gCfg.maxPriceShinyGems !== undefined ? gCfg.maxPriceShinyGems : (gCfg.maxPriceShinyDiamonds || 0)) : 0;
-        const p5Gems = gCfg.snipeAnyP5 ? Number(gCfg.maxPriceP5Gems !== undefined ? gCfg.maxPriceP5Gems : (gCfg.maxPriceP5Diamonds || 0)) : 0;
-        const noteGems = gCfg.snipeByNote ? Number(gCfg.maxPriceNoteGems !== undefined ? gCfg.maxPriceNoteGems : (gCfg.maxPriceNoteDiamonds || 0)) : 0;
-        allowedGemsCeiling = Math.max(shinyGems, p5Gems, noteGems);
-      }
+    const isOrderGold = (mClean === 'gold' || mClean === 'coins' || mClean === 'coin');
+    opts = opts || {};
 
-      if (allowedGemsCeiling <= 0 || preco > allowedGemsCeiling) {
-        console.warn(`[Rotom Sniper]: 🛑 ORDEM DESCARTADA: Preço em Gemas (${preco}) excede teto configurado (${allowedGemsCeiling}) para #${offerId} (${targetName}).`);
+    // Já entrou no sorteio da liberação deste anúncio: o jogo aceita 1 pedido por jogador.
+    if (isRetry && sniperState.pendingSorteio[offerId]) return;
+
+    // PREÇO VÁLIDO: anúncio sem preço (campo ausente, zerado ou não numérico) nunca é comprado.
+    const precoNum = Number(preco);
+    if (!Number.isFinite(precoNum) || precoNum <= 0) {
+      console.warn(`[Rotom Sniper]: 🛑 ORDEM DESCARTADA: anúncio #${offerId} (${targetName}) sem preço válido (${preco}).`);
+      return;
+    }
+
+    // TRAVA FINAL DE TETO (Coins e Gemas), lida da regra/radar ATUAL no momento do disparo.
+    if (!opts.manual) {
+      if (!isOrderGold && !isOrderGems) {
+        console.warn(`[Rotom Sniper]: 🛑 ORDEM DESCARTADA: moeda desconhecida (${moeda}) para #${offerId} (${targetName}).`);
+        return;
+      }
+      const teto = tetoAtual(ruleId, opts.kind, isOrderGold);
+      if (teto <= 0 || precoNum > teto) {
+        const moedaTxt = isOrderGold ? 'Coins' : 'Gemas';
+        console.warn(`[Rotom Sniper]: 🛑 ORDEM DESCARTADA: preço ${precoNum} ${moedaTxt} acima do teto atual (${teto}) para #${offerId} (${targetName}).`);
+        if (!isRetry) {
+          emitSniperLog({
+            id: novoLogId(), timestamp: Date.now(), ruleId: ruleId || '', targetName, seller: seller || '',
+            offerId, price: precoNum, qty: Number(buyQty) || 1, currency: moeda, status: 'BLOQUEADO',
+            details: teto > 0
+              ? `Preço acima do teto atual (${teto.toLocaleString('pt-BR')} ${moedaTxt}) · não comprado`
+              : 'Regra pausada/removida ou sem teto nesta moeda · não comprado'
+          });
+        }
         return;
       }
     }
@@ -750,6 +846,7 @@
     const sent = sendRaw(payload);
 
     if (sent) {
+      sniperState.offerNames[offerId] = targetName;
       if (!isRetry) {
         // Otimização Preventiva de Saldo: decrementa preventivamente para evitar estouro em compras simultâneas apenas no primeiro disparo
         const mClean = String(moeda || 'gold').toLowerCase();
@@ -826,7 +923,8 @@
       if (an.em && !an.preco && (an.bruto || an.valor)) continue;
 
       const seller = String(an.vendedor || an.vendedorNome || an.seller || an.dono || '').trim();
-      const preco = Number(an.preco) || 0;
+      const preco = Number(an.preco);
+      if (!Number.isFinite(preco) || preco <= 0) continue; // sem preço válido: nunca compra
       const qtd = Number(an.qtd) || 1;
       const moeda = String(an.moeda || 'gold').toLowerCase();
       const isGold = (moeda === 'gold' || moeda === 'coins' || moeda === 'coin');
@@ -853,6 +951,7 @@
       let matchedRule = null;
       let matchedDesc = '';
       let targetDisplayName = '';
+      let matchedKind = ''; // radar global: 'shiny' | 'p5' | 'note' (a trava final relê o teto atual)
 
       // --- A. REGRAS CUSTOMIZADAS DE ITENS CONFIGURADAS PELO JOGADOR ---
       for (let r = 0; r < activeRules.length; r++) {
@@ -860,15 +959,12 @@
         if (rule.maxQty > 0 && (rule.totalBought || 0) >= rule.maxQty) continue;
 
         if (rule.targetType === 'item' || !rule.targetType) {
+          // Regra com id (escolhida no catálogo): só o id decide. Sem id: nome igual (nomeBate).
           let itemMatches = false;
-          if (rule.targetId && Number(rule.targetId) === itemId) {
-            itemMatches = true;
+          if (Number(rule.targetId) > 0) {
+            itemMatches = isItem && Number(rule.targetId) === itemId;
           } else if (rule.targetName) {
-            const tLower = rule.targetName.toLowerCase().trim();
-            const iLower = itemName.toLowerCase().trim();
-            if (iLower && (iLower === tLower || iLower.includes(tLower))) {
-              itemMatches = true;
-            }
+            itemMatches = nomeBate(rule.targetName, itemName);
           }
 
           if (itemMatches) {
@@ -895,14 +991,11 @@
         // Regra Customizada de Pokémon por Espécie
         if (rule.targetType === 'pokemon' && isPokemon) {
           let pokeMatches = false;
-          if (rule.targetId && ficha && Number(ficha.speciesId) === Number(rule.targetId)) {
-            pokeMatches = true;
+          const especie = Number((ficha && ficha.speciesId) || an.speciesId || 0);
+          if (Number(rule.targetId) > 0 && especie > 0) {
+            pokeMatches = especie === Number(rule.targetId);
           } else if (rule.targetName && pokeName) {
-            const tLower = rule.targetName.toLowerCase().trim();
-            const pLower = pokeName.toLowerCase().trim();
-            if (pLower === tLower || pLower.includes(tLower)) {
-              pokeMatches = true;
-            }
+            pokeMatches = nomeBate(rule.targetName, pokeName);
           }
 
           if (pokeMatches) {
@@ -946,53 +1039,25 @@
         let nota = Number((ficha && ficha.nota) || an.nota || 0);
 
         const gCfg = sniperState.globalConfig;
-        const maxShinyGold = Number(gCfg.maxPriceShinyGold || 0);
-        const maxShinyGems = Number(gCfg.maxPriceShinyGems !== undefined ? gCfg.maxPriceShinyGems : (gCfg.maxPriceShinyDiamonds || 0));
-        const maxP5Gold = Number(gCfg.maxPriceP5Gold || 0);
-        const maxP5Gems = Number(gCfg.maxPriceP5Gems !== undefined ? gCfg.maxPriceP5Gems : (gCfg.maxPriceP5Diamonds || 0));
-        const maxNoteGold = Number(gCfg.maxPriceNoteGold || 0);
-        const maxNoteGems = Number(gCfg.maxPriceNoteGems !== undefined ? gCfg.maxPriceNoteGems : (gCfg.maxPriceNoteDiamonds || 0));
-
-        // 1. Match Qualquer Shiny
-        if (gCfg.snipeAnyShiny && isShiny) {
-          let shinyPriceOk = false;
-          if (isGold && maxShinyGold > 0 && preco <= maxShinyGold) shinyPriceOk = true;
-          else if (isGems && maxShinyGems > 0 && preco <= maxShinyGems) shinyPriceOk = true;
-
-          if (shinyPriceOk) {
-            matched = true;
-            const tetoStr = isGold ? maxShinyGold.toLocaleString('pt-BR') + ' Coins' : maxShinyGems.toLocaleString('pt-BR') + ' Gemas';
-            matchedDesc = `Shiny Global (Teto: ${tetoStr})`;
-            targetDisplayName = `✨ Shiny ${pokeName}`;
-          }
-        }
-
-        // 2. Match Qualquer P5 (Potência 5)
-        if (!matched && gCfg.snipeAnyP5 && potencia >= 5) {
-          let p5PriceOk = false;
-          if (isGold && maxP5Gold > 0 && preco <= maxP5Gold) p5PriceOk = true;
-          else if (isGems && maxP5Gems > 0 && preco <= maxP5Gems) p5PriceOk = true;
-
-          if (p5PriceOk) {
-            matched = true;
-            const tetoStr = isGold ? maxP5Gold.toLocaleString('pt-BR') + ' Coins' : maxP5Gems.toLocaleString('pt-BR') + ' Gemas';
-            matchedDesc = `P5 Global (Teto: ${tetoStr})`;
-            targetDisplayName = `⚡ P5 ${pokeName}`;
-          }
-        }
-
-        // 3. Match Por Nota Mínima
-        if (!matched && gCfg.snipeByNote && gCfg.minNote > 0 && nota >= gCfg.minNote) {
-          let notePriceOk = false;
-          if (isGold && maxNoteGold > 0 && preco <= maxNoteGold) notePriceOk = true;
-          else if (isGems && maxNoteGems > 0 && preco <= maxNoteGems) notePriceOk = true;
-
-          if (notePriceOk) {
-            matched = true;
-            const tetoStr = isGold ? Number(gCfg.maxPriceNoteGold).toLocaleString('pt-BR') + ' Coins' : Number(maxNoteGems).toLocaleString('pt-BR') + ' Gemas';
-            matchedDesc = `Nota Oficial >= ${gCfg.minNote} (Teto: ${tetoStr})`;
-            targetDisplayName = `★ Nota ${nota.toFixed(1)} ${pokeName}`;
-          }
+        // Filtros ligados em que o Pokémon entra. Com mais de um, vale o MENOR teto entre eles (v1.5.9):
+        // antes o primeiro filtro que aceitava o preço comprava, e um P5 shiny ou de nota alta saía pelo
+        // teto do Shiny/Nota, acima do teto do P5.
+        const kinds = [];
+        if (gCfg.snipeAnyShiny && isShiny) kinds.push('shiny');
+        if (gCfg.snipeAnyP5 && potencia >= 5) kinds.push('p5');
+        if (gCfg.snipeByNote && gCfg.minNote > 0 && nota >= gCfg.minNote) kinds.push('note');
+        const teto = kinds.length && (isGold || isGems) ? tetoDoRadar(kinds.join(','), isGold) : 0;
+        if (teto > 0 && preco <= teto) {
+          matched = true;
+          matchedKind = kinds.join(',');
+          const nomes = { shiny: 'Shiny', p5: 'P5', note: `Nota ≥ ${gCfg.minNote}` };
+          const tetoStr = teto.toLocaleString('pt-BR') + (isGold ? ' Coins' : ' Gemas');
+          matchedDesc = `Radar ${kinds.map(k => nomes[k]).join(' + ')} (Teto: ${tetoStr}${kinds.length > 1 ? ', o menor dos filtros' : ''})`;
+          const selos = [];
+          if (kinds.includes('shiny')) selos.push('Shiny');
+          if (kinds.includes('p5')) selos.push('P5');
+          if (kinds.includes('note')) selos.push(`Nota ${nota.toFixed(1)}`);
+          targetDisplayName = `${selos.join(' ')} ${pokeName}`;
         }
       }
 
@@ -1054,9 +1119,6 @@
           } else if (isGems) {
             currentBalance = getPlayerGems();
             moedaNome = 'Gemas';
-          } else if (isDiamonds) {
-            currentBalance = getPlayerDiamonds();
-            moedaNome = 'Diamantes';
           }
 
           // Se o saldo for conhecido e menor que o preço unitário (não paga nem 1), descarta o snipe!
@@ -1119,14 +1181,14 @@
             // Acima de ~1s indica aba em segundo plano com timers freados pelo navegador.
             const atrasoMs = agoraDoServidor() - compravelEm;
             console.log(`[Rotom Sniper]: Disparo #${offerId} ${atrasoMs}ms após a liberação (desvio do relógio do PC: ${desvioServidor}ms).`);
-            executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, false);
+            executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, false, { kind: matchedKind });
           }, releaseDelayMs));
 
           // 2º Disparo (Garantia dentro dos 3s): +700ms após liberação se ainda não confirmado
           timers.push(setTimeout(() => {
             if (!sniperState.confirmedOffers[offerId]) {
               console.log(`[Rotom Sniper]: 🔄 Reforço de compra pós-liberação #${offerId} (+700ms)...`);
-              executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, true);
+              executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, true, { kind: matchedKind });
             }
           }, releaseDelayMs + 600));
 
@@ -1134,7 +1196,7 @@
           timers.push(setTimeout(() => {
             if (!sniperState.confirmedOffers[offerId]) {
               console.log(`[Rotom Sniper]: 🔄 Reforço final de compra pós-liberação #${offerId} (+1500ms)...`);
-              executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, true);
+              executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, true, { kind: matchedKind });
             }
             clearOfferTimers(offerId);
           }, releaseDelayMs + 1400));
@@ -1144,17 +1206,17 @@
         } else {
           // Anúncio JÁ ESTÁ LIBERADO! (compravelEm <= now ou sem carência)
           // Compra imediata e reforço de garantia dentro da janela de 3s
-          executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, false);
+          executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, false, { kind: matchedKind });
 
           const timers = [];
           timers.push(setTimeout(() => {
             if (!sniperState.confirmedOffers[offerId]) {
-              executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, true);
+              executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, true, { kind: matchedKind });
             }
           }, 700));
           timers.push(setTimeout(() => {
             if (!sniperState.confirmedOffers[offerId]) {
-              executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, true);
+              executeBuyOrder(offerId, buyQty, preco, moeda, targetDisplayName, matchedRule ? matchedRule.id : '', matchedDesc, seller, true, { kind: matchedKind });
             }
             clearOfferTimers(offerId);
           }, 1500));
@@ -1179,6 +1241,7 @@
     } else if (typeof packet.gold === 'number') {
       updatePlayerBalance(packet.gold, packet.diamonds, packet.orbs);
     }
+    try { reposicaoObservar(est); } catch (e) {}
 
     // 1. Catálogo inicial no Welcome
     if (t === 'welcome') {
@@ -1217,6 +1280,9 @@
       if (aba.startsWith('historico') || aba === 'historico') {
         return;
       }
+      // Pacotes do mercado que não são vitrine (jogo v1.460+): cotação da compra em quantidade,
+      // espécies favoritas, médias, alto-falante, anúncio criado. Nunca viram ordem de compra.
+      if (['cotacaoLote', 'especiesFav', 'medias', 'altoFalante', 'criado'].includes(aba)) return;
 
       // Meus Anúncios (o que o jogador botou pra vender)
       if (aba === 'meus') {
@@ -1348,13 +1414,23 @@
         if (!e) continue;
         const evKey = String(e.k || e.t || '');
 
+        if (evKey === 'mktSorteio') {
+          tratarSorteio(e);
+          continue;
+        }
+
         if (evKey === 'marketComprado') {
           const desc = e.descricao || 'Item entregue na mochila/depot!';
-          if (sniperState.lastBuyAttempt && sniperState.lastBuyAttempt.offerId) {
-            const offId = sniperState.lastBuyAttempt.offerId;
+          // Confirma pelo id do anúncio que o jogo devolve; sem ele, cai na última tentativa (como antes)
+          const idEv = Number(e.id) || 0;
+          const offId = (idEv && sniperState.boughtOffers[idEv]) ? idEv
+            : (sniperState.lastBuyAttempt && sniperState.lastBuyAttempt.offerId) || 0;
+          if (offId) {
             sniperState.confirmedOffers[offId] = true;
+            delete sniperState.pendingSorteio[offId];
             clearOfferTimers(offId);
           }
+          if (e.sorteio) continue; // o resultado do sorteio já foi registrado em tratarSorteio
           showRotomHudToast('COMPRA CONFIRMADA!', desc, 'confirmed');
           emitSniperLog({
             id: 'log_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
@@ -1403,6 +1479,19 @@
 
     // 4. Tratamento de Erros e Recusas do Servidor
     if (t === 'erro') {
+      // Avisos do Sorteio da liberação (v1.460+) não são recusa: o pedido está na disputa.
+      const chaveErro = String(packet.chave || packet.msg || '');
+      if (chaveErro.startsWith('market.sorteio') && !/SemCoins|SemGemas/.test(chaveErro)) {
+        const last = sniperState.lastBuyAttempt;
+        if (last && last.offerId && (Date.now() - last.timestamp < 12000)) {
+          if (chaveErro === 'market.sorteioPerdeu') {
+            tratarSorteio({ id: last.offerId, fase: 'fim', perdeu: true });
+          } else {
+            tratarSorteio({ id: last.offerId, fase: 'entrou', total: 0 });
+          }
+        }
+        return;
+      }
       const errMsg = packet.msg || packet.chave || 'Operação recusada pelo servidor';
       if (errMsg.includes('Devagar')) {
         showRotomHudToast('AVISO ANTI-FLOOD', 'O servidor pediu para desacelerar as mensagens.', 'warning');
@@ -1492,6 +1581,128 @@
   window.WebSocket.CLOSED = OriginalWebSocket.CLOSED;
 
   // =========================================================================
+  // 4b. REPOSIÇÃO AUTOMÁTICA NA LOJA DO NPC (Pokébolas, Poções, Revives)
+  // =========================================================================
+  // Mesmo pedido do botão "Comprar" da loja: { t: 'shop.buy', kind: 'ball'|'item', id, qty }.
+  // O inventário vem nos pacotes de estado (`estado.balls` = bolas, `estado.items` = itens); o welcome traz tudo e
+  // os estados seguintes trazem só o que mudou, por isso é sempre mesclado. Regra por grupo: quando a quantidade
+  // fica abaixo de "repor abaixo de", compra até "completar até", sem gastar o gold da reserva.
+  const LOJA_NPC = {
+    1: { nome: 'Poké Ball', kind: 'ball', preco: 5 },
+    2: { nome: 'Great Ball', kind: 'ball', preco: 20 },
+    3: { nome: 'Super Ball', kind: 'ball', preco: 50 },
+    4: { nome: 'Ultra Ball', kind: 'ball', preco: 130 },
+    200: { nome: 'Small Potion', kind: 'item', preco: 50 },
+    201: { nome: 'Great Potion', kind: 'item', preco: 150 },
+    202: { nome: 'Ultra Potion', kind: 'item', preco: 400 },
+    203: { nome: 'Hyper Potion', kind: 'item', preco: 800 },
+    204: { nome: 'Ultimate Potion', kind: 'item', preco: 1500 },
+    207: { nome: 'Medicine', kind: 'item', preco: 500 },
+    70070: { nome: 'Golden Potion', kind: 'item', preco: 2500 },
+    205: { nome: 'Revive', kind: 'item', preco: 600 },
+    206: { nome: 'Max Revive', kind: 'item', preco: 2500 }
+  };
+  const REPOSICAO_PADRAO = {
+    enabled: false,
+    reservaGold: 0,
+    grupos: {
+      bola: { ativo: true, id: 4, min: 200, alvo: 1000 },
+      pocao: { ativo: true, id: 203, min: 50, alvo: 300 },
+      revive: { ativo: true, id: 206, min: 10, alvo: 50 }
+    }
+  };
+  const reposicao = {
+    config: JSON.parse(JSON.stringify(REPOSICAO_PADRAO)),
+    bolas: {}, itens: {}, conhecido: false,
+    ultimaCompra: {}, // grupo -> timestamp (espera entre compras do mesmo grupo)
+    semOuroAvisado: {},
+    gastos: [], // [{t, valor}]: compras dos últimos segundos, que o gold lido talvez ainda não mostre
+    timer: null
+  };
+  const REPOSICAO_ESPERA_MS = 15000;
+
+  function reposicaoAplicarConfig(cfg) {
+    const base = JSON.parse(JSON.stringify(REPOSICAO_PADRAO));
+    cfg = cfg || {};
+    base.enabled = Boolean(cfg.enabled);
+    base.reservaGold = Math.max(0, Number(cfg.reservaGold) || 0);
+    for (const g of Object.keys(base.grupos)) {
+      const v = (cfg.grupos || {})[g] || {};
+      const d = base.grupos[g];
+      if (v.ativo !== undefined) d.ativo = Boolean(v.ativo);
+      if (LOJA_NPC[Number(v.id)]) d.id = Number(v.id);
+      if (v.min !== undefined && v.min !== '') d.min = Math.max(0, Math.floor(Number(v.min) || 0));
+      if (v.alvo !== undefined && v.alvo !== '') d.alvo = Math.max(0, Math.floor(Number(v.alvo) || 0));
+    }
+    reposicao.config = base;
+    if (base.enabled && !reposicao.timer) reposicao.timer = setInterval(reposicaoVerificar, 5000);
+    if (!base.enabled && reposicao.timer) { clearInterval(reposicao.timer); reposicao.timer = null; }
+    if (base.enabled) setTimeout(reposicaoVerificar, 1500);
+  }
+
+  function reposicaoObservar(est) {
+    if (!est || typeof est !== 'object') return;
+    if (est.balls && typeof est.balls === 'object') {
+      for (const [k, v] of Object.entries(est.balls)) reposicao.bolas[Number(k)] = Number(v) || 0;
+      reposicao.conhecido = true;
+    }
+    if (est.items && typeof est.items === 'object') {
+      for (const [k, v] of Object.entries(est.items)) reposicao.itens[Number(k)] = Number(v) || 0;
+      reposicao.conhecido = true;
+    }
+  }
+
+  function reposicaoQtd(id) {
+    const item = LOJA_NPC[id];
+    const fonte = item && item.kind === 'ball' ? reposicao.bolas : reposicao.itens;
+    return Number(fonte[id] || 0);
+  }
+
+  function reposicaoVerificar() {
+    const cfg = reposicao.config;
+    if (!cfg.enabled || !reposicao.conhecido) return; // sem inventário do servidor ainda: não chuta
+    if (!getGameWs()) return;
+    const ouroLido = getPlayerGold();
+    if (typeof ouroLido !== 'number' || !(ouroLido >= 0)) return; // sem saber o gold, a reserva não teria como valer
+    const agora = Date.now();
+    // Desconta o que foi comprado há pouco: o saldo da página demora a refletir a compra. Se já refletiu, só fica
+    // mais conservador por alguns segundos (nunca fura a reserva).
+    reposicao.gastos = reposicao.gastos.filter((x) => agora - x.t < 20000);
+    let gold = ouroLido - reposicao.gastos.reduce((s, x) => s + x.valor, 0);
+    let atraso = 0;
+    for (const [grupo, g] of Object.entries(cfg.grupos)) {
+      if (!g.ativo || g.alvo <= 0) continue;
+      const item = LOJA_NPC[g.id];
+      if (!item) continue;
+      const tem = reposicaoQtd(g.id);
+      if (tem >= g.min) continue;
+      if (agora - (reposicao.ultimaCompra[grupo] || 0) < REPOSICAO_ESPERA_MS) continue;
+      const qty = Math.min(g.alvo - tem, Math.floor((gold - cfg.reservaGold) / item.preco), 9999);
+      if (qty <= 0) {
+        if (!reposicao.semOuroAvisado[grupo]) {
+          reposicao.semOuroAvisado[grupo] = true;
+          emitSniperLog({ id: novoLogId(), timestamp: agora, targetName: item.nome, status: 'SEM GOLD',
+            details: `Reposição parada: tem ${tem}; ${item.preco} gold por unidade, reserva de ${cfg.reservaGold} gold` });
+        }
+        continue;
+      }
+      reposicao.semOuroAvisado[grupo] = false;
+      reposicao.ultimaCompra[grupo] = agora;
+      gold -= qty * item.preco;
+      reposicao.gastos.push({ t: agora, valor: qty * item.preco });
+      // Otimista: assume a compra até o próximo estado do servidor corrigir.
+      if (item.kind === 'ball') reposicao.bolas[g.id] = tem + qty; else reposicao.itens[g.id] = tem + qty;
+      setTimeout(() => {
+        if (!sendRaw({ t: 'shop.buy', kind: item.kind, id: g.id, qty })) return;
+        emitSniperLog({ id: novoLogId(), timestamp: Date.now(), targetName: item.nome, status: 'REPOSTO',
+          details: `Loja NPC: +${qty} (tinha ${tem}, abaixo de ${g.min}) · ~${(qty * item.preco).toLocaleString('pt-BR')} gold` });
+        showRotomHudToast('REPOSIÇÃO AUTOMÁTICA', `Comprando ${qty}x ${item.nome} (tinha ${tem}).`, 'success');
+      }, atraso);
+      atraso += 400; // um pedido por vez, como clique na loja
+    }
+  }
+
+  // =========================================================================
   // 5. ESCUTAR COMANDOS DO POPUP
   // =========================================================================
   window.addEventListener('message', (event) => {
@@ -1525,6 +1736,10 @@
         sniperState.scheduledOffers = {};
       }
       console.log('[Rotom Sniper]: Regras atualizadas:', sniperState.rules.length);
+    } else if (event.data.type === 'AVISO_NOVIDADES') {
+      showRotomHudToast('ROTOM SNIPER ATUALIZADO', `Versão ${String(event.data.versao || '').replace(/[^0-9.]/g, '')}: clique no ícone da extensão para ver as novidades.`, 'success');
+    } else if (event.data.type === 'INIT_REPOSICAO' || event.data.type === 'UPDATE_REPOSICAO') {
+      reposicaoAplicarConfig(event.data.config);
     } else if (event.data.type === 'UPDATE_SNIPER_CONFIG') {
       if (event.data.config) {
         sniperState.globalConfig = Object.assign(sniperState.globalConfig, event.data.config);
@@ -1538,7 +1753,7 @@
     } else if (event.data.type === 'FETCH_ITEM_OFFERS') {
       sendRaw({ t: 'market.item', itemId: Number(event.data.itemId), moeda: event.data.moeda || 'gold' });
     } else if (event.data.type === 'BUY_MANUAL_OFFER') {
-      executeBuyOrder(event.data.offerId, event.data.qty || 1, event.data.price, event.data.moeda, event.data.targetName, '', 'Compra manual pelo Cockpit', event.data.seller);
+      executeBuyOrder(event.data.offerId, event.data.qty || 1, event.data.price, event.data.moeda, event.data.targetName, '', 'Compra manual pelo Cockpit', event.data.seller, false, { manual: true });
     } else if (event.data.type === 'CREATE_MARKET_LISTING') {
       sendRaw({
         t: 'market.criar',

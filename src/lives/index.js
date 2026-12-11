@@ -434,10 +434,26 @@ function createLives({
 
   // Bônus que já chegou no limite de horas da conta (0 = sem limite): o tempo do jogo vem da última leitura do bônus
   const capNoted = new Set();
+  // O jogo demora a somar um resgate no tempo do bônus (a Kick passa pelo servidor do jogo). Sem esperar, a leitura velha
+  // ainda mostra o bônus abaixo do limite e cada conferência resgata de novo, passando muito do limite. Depois de resgatar
+  // com limite de horas, o bônus fica em espera até o jogo mostrar o tempo a mais (ou até PENDING_MAX_MS).
+  const PENDING_MAX_MS = 15 * 60 * 1000;
+  const pendingRedeem = new Map(); // `${conta}|${site}|${bônus}` -> { at, left } (o tempo que o jogo mostrava ao resgatar)
+  function awaitingGame(acc, site, key) {
+    const id = `${acc}|${site}|${key}`;
+    const p = pendingRedeem.get(id);
+    if (!p) return false;
+    const left = bonusSummary.get(acc)?.[site]?.left?.[bonusKind(key)];
+    const elapsed = (Date.now() - p.at) / 1000;
+    const grew = typeof left === 'number' && left > p.left - elapsed + 60;
+    if (grew || Date.now() - p.at > PENDING_MAX_MS) { pendingRedeem.delete(id); return false; }
+    return true;
+  }
   function capped(acc, site, key) {
     const hours = cfg().maxHours[acc] ?? 0;
     const left = bonusSummary.get(acc)?.[site]?.left?.[bonusKind(key)];
     const id = `${acc}|${site}|${key}`;
+    if (hours > 0 && awaitingGame(acc, site, key)) return true;
     const hit = hours > 0 && typeof left === 'number' && left >= hours * 3600;
     if (!hit) { capNoted.delete(id); return false; }
     if (!capNoted.has(id)) {
@@ -530,6 +546,9 @@ function createLives({
         logLine(acc, site, t('lives.offline.redeemHere', { ch: a.channel }));
       }
       note(acc, redeemer.apply(a.channel, result));
+      if (limited && result.includes('"redeemed":true')) {
+        pendingRedeem.set(`${acc}|${site}|${a.key}`, { at: Date.now(), left: bonusSummary.get(acc)?.[site]?.left?.[bonusKind(a.key)] ?? 0 });
+      }
       if (combo && keys.length > 1 && !result.includes('"redeemed":true')) break;
     }
     // Os canais abertos que não resgataram nesta conferência só anotam a leitura (o saldo deles não mudou)

@@ -212,6 +212,16 @@ app.whenReady().then(async () => {
     lives.redeemerOf('kick', 1).restart();
     await lives.redeemKick();
     check(ran.length === 1, `limite de horas: abaixo do limite resgata 1 por conferência (${ran.length})`);
+    // o jogo ainda não somou o resgate: a leitura velha continua abaixo do limite, mas não resgata de novo até o tempo subir
+    ran.length = 0;
+    lives.redeemerOf('kick', 1).restart();
+    await lives.redeemKick();
+    check(ran.length === 0, `limite de horas: espera o jogo somar o resgate antes de resgatar de novo (${ran.length})`);
+    summary = { connected: true, kick: { linked: true, left: { xp: 3600 + 1800 }, channels: [] }, twitch: null };
+    await lives.refreshBonus(1);
+    lives.redeemerOf('kick', 1).restart();
+    await lives.redeemKick();
+    check(ran.length === 1, `limite de horas: com o tempo somado pelo jogo, volta a resgatar (${ran.length})`);
     // lives abertas sem pontos: resgata num canal fora delas (o offline do jogo), numa página escondida
     store = { ...store, maxHours: { 1: 0 } };
     summary = { connected: true, kick: { linked: true, left: { xp: 7200 }, channels: [{ login: 'rico', live: false }] }, twitch: null };

@@ -127,16 +127,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let globalConfig = {
     snipeAnyShiny: false,
-    maxPriceShinyGold: 50000,
+    maxPriceShinyGold: 0,
     maxPriceShinyGems: 0,
     maxPriceShinyDiamonds: 0,
     snipeAnyP5: false,
-    maxPriceP5Gold: 100000,
+    maxPriceP5Gold: 0,
     maxPriceP5Gems: 0,
     maxPriceP5Diamonds: 0,
     snipeByNote: false,
     minNote: 7.0,
-    maxPriceNoteGold: 50000,
+    maxPriceNoteGold: 0,
     maxPriceNoteGems: 0,
     maxPriceNoteDiamonds: 0,
     ignoreOutland: false, // Radar global ignora variantes Outland (speciesId #2001+; legado 10501+)
@@ -311,12 +311,169 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // 1. SALDO E CABEÇALHO
   // =========================================================================
+  // =========================================================================
+  // PROTEÇÃO DE TETO (v1.5.7): valor por extenso, aviso de teto alto, confirmação e histórico
+  // =========================================================================
+  let knownGold = -1;
+  let knownGems = -1;
+  let ultimaAssinaturaRisco = '';
+  const fmtNum = (n) => (Number(n) || 0).toLocaleString('pt-BR');
+  const moedaTxt = (moeda) => (moeda === 'gold' ? 'Coins' : 'Gemas');
+  /** 300000000 -> "300 mi" */
+  function curto(n) {
+    n = Number(n) || 0;
+    const f = (x) => x.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+    if (n >= 1e9) return `${f(n / 1e9)} bi`;
+    if (n >= 1e6) return `${f(n / 1e6)} mi`;
+    if (n >= 1e3) return `${f(n / 1e3)} mil`;
+    return f(n);
+  }
+  /** Motivos para achar o teto perigoso (lista vazia = ok). antigo = 0 quando é teto novo. */
+  function riscosDoTeto(novo, antigo, moeda, itemId) {
+    const r = [];
+    novo = Number(novo) || 0;
+    antigo = Number(antigo) || 0;
+    if (novo <= 0) return r;
+    const saldo = moeda === 'gold' ? knownGold : knownGems;
+    if (antigo > 0 && novo >= antigo * 10) {
+      r.push(`é ${fmtNum(Math.round(novo / antigo))}× o teto anterior (${fmtNum(antigo)})`);
+    }
+    if (saldo > 0 && novo >= saldo * 0.2) {
+      r.push(novo >= saldo
+        ? `é maior que todo o seu saldo (${fmtNum(saldo)} ${moedaTxt(moeda)})`
+        : `é ${Math.round((novo / saldo) * 100)}% do seu saldo (${fmtNum(saldo)} ${moedaTxt(moeda)}) numa compra só`);
+    }
+    const res = itemId ? (communityCatalog[itemId] || communityCatalog[String(itemId)]) : null;
+    const ref = res ? (Number(moeda === 'gold' ? res.minGold : res.minOrb) || 0) : 0;
+    if (ref > 0 && novo >= ref * 5) {
+      r.push(`é ${fmtNum(Math.round(novo / ref))}× o menor preço à venda agora (${fmtNum(ref)})`);
+    }
+    return r;
+  }
+  /** Pede confirmação quando o teto é perigoso. true = pode salvar. */
+  function confirmarTeto(nome, novo, antigo, moeda, itemId) {
+    const r = riscosDoTeto(novo, antigo, moeda, itemId);
+    if (!r.length) return true;
+    return confirm(
+      `⚠ TETO ALTO — ${nome}\n\n` +
+      `Novo teto: ${fmtNum(novo)} ${moedaTxt(moeda)} (${curto(novo)}) por unidade.\n\n` +
+      `Esse valor ${r.join(';\ne ')}.\n\n` +
+      `O sniper vai comprar sozinho qualquer anúncio até esse preço. Confirmar?`
+    );
+  }
+
+  // Dica embaixo de cada campo de teto: valor por extenso + aviso
+  const tetoHints = [];
+  function attachTetoHint(el, moeda, getItemId, getOld) {
+    if (!el) return;
+    const dica = document.createElement('span');
+    dica.className = 'teto-dica';
+    dica.style.cssText = 'display: block; font-size: 10.5px; margin-top: 2px; min-height: 10px; line-height: 1.25; color: var(--sobre-mad-dim);';
+    el.insertAdjacentElement('afterend', dica);
+    const upd = () => {
+      const v = Number(String(el.value || '').trim()) || 0;
+      if (!v) { dica.textContent = ''; dica.title = ''; return; }
+      const r = riscosDoTeto(v, getOld ? getOld() : 0, moeda, getItemId ? getItemId() : 0);
+      dica.textContent = `= ${curto(v)} ${moedaTxt(moeda)}${r.length ? ' · ⚠ ' + r[0] : ''}`;
+      dica.style.color = r.length ? '#ff9b94' : 'var(--sobre-mad-dim)';
+      dica.title = r.join('; ');
+    };
+    el.addEventListener('input', upd);
+    tetoHints.push(upd);
+  }
+  function refreshTetoHints() {
+    tetoHints.forEach((f) => { try { f(); } catch (e) {} });
+  }
+
+  // Histórico de alterações de teto (fica no aparelho; o "Limpar" do feed não apaga)
+  const CAMPO_TETO = {
+    maxPriceGold: 'Teto Coins', maxPriceGems: 'Teto Gemas',
+    maxPriceShinyGold: 'Teto Coins', maxPriceShinyGems: 'Teto Gemas',
+    maxPriceP5Gold: 'Teto Coins', maxPriceP5Gems: 'Teto Gemas',
+    maxPriceNoteGold: 'Teto Coins', maxPriceNoteGems: 'Teto Gemas'
+  };
+  let tetoAuditFila = Promise.resolve();
+  function registrarAlteracaoTeto(alvo, campo, antigo, novo, acao) {
+    antigo = Number(antigo) || 0;
+    novo = Number(novo) || 0;
+    if (!acao && antigo === novo) return;
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+    const entry = { ts: Date.now(), alvo: String(alvo || ''), campo, antigo, novo, acao: acao || 'alterou' };
+    tetoAuditFila = tetoAuditFila.then(() => new Promise((ok) => {
+      try {
+        chrome.storage.local.get(['rotom_teto_audit'], (res) => {
+          const list = Array.isArray(res && res.rotom_teto_audit) ? res.rotom_teto_audit : [];
+          chrome.storage.local.set({ rotom_teto_audit: [entry, ...list].slice(0, 300) }, () => ok());
+        });
+      } catch (e) { ok(); }
+    }));
+  }
+  function linhaAudit(a) {
+    const d = new Date(a.ts);
+    const p = (x) => String(x).padStart(2, '0');
+    const quando = `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    const campo = CAMPO_TETO[a.campo] || a.campo;
+    if (a.acao === 'criou') return `${quando} · ${a.alvo} · criou regra · ${campo}: ${fmtNum(a.novo)}`;
+    if (a.acao === 'excluiu') return `${quando} · ${a.alvo} · excluiu regra · ${campo} era ${fmtNum(a.antigo)}`;
+    return `${quando} · ${a.alvo} · ${campo}: ${fmtNum(a.antigo)} → ${fmtNum(a.novo)}`;
+  }
+  function abrirHistoricoTetos() {
+    chrome.storage.local.get(['rotom_teto_audit'], (res) => {
+      const list = Array.isArray(res && res.rotom_teto_audit) ? res.rotom_teto_audit : [];
+      const texto = list.map(linhaAudit).join('\n');
+      const ov = document.createElement('div');
+      ov.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 99999; display: flex; align-items: center; justify-content: center; padding: 16px;';
+      const box = document.createElement('div');
+      box.className = 'quadro';
+      box.style.cssText = 'width: min(640px, 100%); max-height: 80vh; display: flex; flex-direction: column; gap: 8px; padding: 12px;';
+      box.innerHTML = `
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <div>
+            <h2 class="quadro-titulo" style="margin: 0;">Histórico de Tetos</h2>
+            <span class="quadro-sub">Cada mudança de teto, com data e hora (últimas 300)</span>
+          </div>
+          <div style="display: flex; gap: 4px;">
+            <button type="button" class="btn apagado btn-mini" data-copiar>Copiar</button>
+            <button type="button" class="btn apagado btn-mini" data-fechar>Fechar</button>
+          </div>
+        </div>
+        <pre style="margin: 0; overflow: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; color: #fff; background: rgba(0,0,0,0.3); padding: 8px; min-height: 60px;"></pre>`;
+      box.querySelector('pre').textContent = texto || 'Nenhuma alteração registrada ainda (o histórico começa na versão 1.5.7).';
+      box.querySelector('[data-fechar]').onclick = () => ov.remove();
+      box.querySelector('[data-copiar]').onclick = (ev) => {
+        const bt = ev.currentTarget;
+        const done = () => { bt.textContent = 'Copiado!'; setTimeout(() => { bt.textContent = 'Copiar'; }, 1500); };
+        try {
+          navigator.clipboard.writeText(texto).then(done, () => {
+            const sel = window.getSelection(); const rg = document.createRange();
+            rg.selectNodeContents(box.querySelector('pre')); sel.removeAllRanges(); sel.addRange(rg);
+          });
+        } catch (e) {}
+      };
+      ov.addEventListener('click', (ev) => { if (ev.target === ov) ov.remove(); });
+      ov.appendChild(box);
+      document.body.appendChild(ov);
+    });
+  }
+
   function updateBalanceDisplay(gold, gems, diamonds) {
+    if (typeof gold === 'number' && gold >= 0) knownGold = gold;
+    if (typeof gems === 'number' && gems >= 0) knownGems = gems;
+    refreshTetoHints();
+    // O selo "TETO ALTO" depende do saldo: redesenha a lista só quando o conjunto de regras arriscadas muda
+    const assinatura = sniperRules.filter((r) =>
+      riscosDoTeto(r.maxPriceGold, 0, 'gold', r.targetId).length ||
+      riscosDoTeto(r.maxPriceGems || r.maxPriceDiamonds, 0, 'orb', r.targetId).length
+    ).map((r) => r.id).join(',');
+    if (assinatura !== ultimaAssinaturaRisco) {
+      ultimaAssinaturaRisco = assinatura;
+      renderRules();
+    }
     if (valCoins) {
       if (typeof gold === 'number' && gold >= 0) {
-        valCoins.textContent = `${gold.toLocaleString()} GP`;
+        valCoins.textContent = gold.toLocaleString('pt-BR');
       } else {
-        valCoins.textContent = '-- GP';
+        valCoins.textContent = '--';
       }
     }
     if (valGemas) {
@@ -443,6 +600,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  const escHtml = (x) => String(x == null ? '' : x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const STATUS_TEXTO = {
+    DISPARADO: 'Disparado', CONFIRMADO: 'Confirmado', BLOQUEADO: 'Bloqueado', AGENDADO: 'Agendado',
+    RECUSADO: 'Recusado', REPOSTO: 'Reposto', SALDO_INSUFICIENTE: 'Sem saldo', SLOTS_LOTADOS: 'Slots lotados',
+    'NO SORTEIO': 'No sorteio', 'PERDEU SORTEIO': 'Perdeu o sorteio', 'SEM GOLD': 'Sem Coins'
+  };
+
   // =========================================================================
   // 3. CADASTRO DE NOVA REGRA
   // =========================================================================
@@ -490,6 +654,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       const targetIcon = (matchedDbItem && matchedDbItem.icon) ? matchedDbItem.icon : '';
 
+      if (!confirmarTeto(targetName, coins, 0, 'gold', targetId) || !confirmarTeto(targetName, gemas, 0, 'orb', targetId)) return;
+
       const newRule = {
         id: 'rule_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
         targetType: targetType,
@@ -507,6 +673,8 @@ document.addEventListener('DOMContentLoaded', () => {
       };
 
       sniperRules.push(newRule);
+      if (coins > 0) registrarAlteracaoTeto(targetName, 'maxPriceGold', 0, coins, 'criou');
+      if (gemas > 0) registrarAlteracaoTeto(targetName, 'maxPriceGems', 0, gemas, 'criou');
       saveAndSyncRules();
 
       // Limpar campos
@@ -540,17 +708,23 @@ document.addEventListener('DOMContentLoaded', () => {
     sniperRules.forEach(rule => {
       const card = document.createElement('div');
       card.className = 'vao rule-card';
-      const escRule = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
       const iconUrl = typeof window.getItemIconUrl === 'function'
         ? window.getItemIconUrl(rule)
         : '';
 
-      const coinsText = rule.maxPriceGold > 0 ? `${rule.maxPriceGold.toLocaleString('pt-BR')} GP` : '';
+      const coinsText = rule.maxPriceGold > 0 ? `${rule.maxPriceGold.toLocaleString('pt-BR')} Coins` : '';
       const gemasText = (rule.maxPriceGems > 0 || rule.maxPriceDiamonds > 0)
         ? `${(rule.maxPriceGems || rule.maxPriceDiamonds).toLocaleString('pt-BR')} Gemas`
         : '';
       const prices = [coinsText, gemasText].filter(Boolean).join(' | ') || 'Sem teto';
+      const riscos = [
+        ...riscosDoTeto(rule.maxPriceGold, 0, 'gold', rule.targetId),
+        ...riscosDoTeto(rule.maxPriceGems || rule.maxPriceDiamonds, 0, 'orb', rule.targetId)
+      ];
+      const tetoBadge = riscos.length
+        ? `<span style="font-size: 10.5px; padding: 1px 4px; background: rgba(255,170,0,0.22); border: 1px solid #ffaa00; color: #ffd27a; font-weight: 800; border-radius: 0px;" title="Teto ${riscos.join('; ').replace(/"/g, '')}">⚠ TETO ALTO</span>`
+        : '';
 
       const bought = rule.totalBought || 0;
       const isInf = Boolean(rule.infinite || rule.maxQty >= 99999);
@@ -572,17 +746,19 @@ document.addEventListener('DOMContentLoaded', () => {
             <img src="${iconUrl}" class="rule-icon">
             <div class="rule-name-box">
               <div style="display: flex; align-items: center; gap: 6px;">
-                <span class="rule-name">${escRule(rule.targetName)}</span>
+                <span class="rule-name">${escHtml(rule.targetName)}</span>
+                ${rule.active ? '' : '<span class="selo-pausada" title="A regra não compra enquanto estiver pausada">Pausada</span>'}
                 ${(rule.targetType !== 'pokemon' && typeof window.isRotomItemNoRmt === 'function' && rule.targetId && !window.isRotomItemNoRmt(rule.targetId))
-                  ? '<span style="font-size: 7.5px; padding: 1px 4px; background: rgba(232,50,42,0.25); border: 1px solid #e8322a; color: #ff9b94; font-weight: 800; border-radius: 0px;" title="O jogo tirou este item do Mercado da Comunidade: a regra nunca vai encontrar anúncio.">FORA DO RMT</span>'
+                  ? '<span style="font-size: 10.5px; padding: 1px 4px; background: rgba(232,50,42,0.25); border: 1px solid #e8322a; color: #ff9b94; font-weight: 800; border-radius: 0px;" title="O jogo tirou este item do Mercado da Comunidade: a regra nunca vai encontrar anúncio.">FORA DO RMT</span>'
                   : ''}
+                ${tetoBadge}
               </div>
               <span class="rule-meta">${prices}</span>
             </div>
           </div>
           <div class="rule-actions-group">
             <label style="display: flex; align-items: center; cursor: pointer;" title="Ativar ou pausar regra">
-              <input type="checkbox" class="chk-rule-toggle chk-mini" ${rule.active ? 'checked' : ''}>
+              <input type="checkbox" class="chk-rule-toggle chk-mini" aria-label="${rule.active ? 'Pausar' : 'Ativar'} a regra ${escHtml(rule.targetName)}" ${rule.active ? 'checked' : ''}>
             </label>
           </div>
         </div>
@@ -592,7 +768,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="rule-progress-bar">
               <div class="rule-progress-fill" style="width: ${pct}%; ${isInf ? 'background: linear-gradient(180deg, #9fe4ff, #2f8fc4);' : ''}"></div>
             </div>
-            <span style="font-size: 9.5px; color: ${isInf ? 'var(--vip-luz, #9fe4ff)' : 'var(--sobre-mad-dim)'}; font-variant-numeric: tabular-nums; flex: none;">
+            <span style="font-size: 12px; color: ${isInf ? 'var(--vip-luz, #9fe4ff)' : 'var(--sobre-mad-dim)'}; font-variant-numeric: tabular-nums; flex: none;">
               ${qtyText}
             </span>
           </div>
@@ -643,6 +819,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (btnDel) {
         btnDel.addEventListener('click', () => {
           if (confirm(`Excluir regra de compra de ${rule.targetName}?`)) {
+            if (Number(rule.maxPriceGold) > 0) registrarAlteracaoTeto(rule.targetName, 'maxPriceGold', rule.maxPriceGold, 0, 'excluiu');
+            if (Number(rule.maxPriceGems) > 0) registrarAlteracaoTeto(rule.targetName, 'maxPriceGems', rule.maxPriceGems, 0, 'excluiu');
             sniperRules = sniperRules.filter(r => r.id !== rule.id);
             saveAndSyncRules();
           }
@@ -673,6 +851,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (lblEditBought) lblEditBought.textContent = `${rule.totalBought || 0} unidades`;
     if (editRuleActive) editRuleActive.checked = Boolean(rule.active);
 
+    refreshTetoHints();
     modalEditRule.classList.add('open');
   }
 
@@ -730,6 +909,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
 
+      const oldGold = Number(rule.maxPriceGold) || 0;
+      const oldGems = Number(rule.maxPriceGems !== undefined ? rule.maxPriceGems : (rule.maxPriceDiamonds || 0)) || 0;
+      if ((coins !== oldGold && !confirmarTeto(rule.targetName, coins, oldGold, 'gold', rule.targetId)) ||
+          (gemas !== oldGems && !confirmarTeto(rule.targetName, gemas, oldGems, 'orb', rule.targetId))) return;
+      registrarAlteracaoTeto(rule.targetName, 'maxPriceGold', oldGold, coins);
+      registrarAlteracaoTeto(rule.targetName, 'maxPriceGems', oldGems, gemas);
+
       rule.maxPriceGold = coins;
       rule.maxPriceGems = gemas;
       rule.maxPriceDiamonds = gemas;
@@ -751,7 +937,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (sniperLogs.length === 0) {
       containerLogsList.innerHTML = `
-        <div style="text-align: center; padding: 30px 10px; color: var(--vao-dim); font-size: 10px;">
+        <div style="text-align: center; padding: 30px 10px; color: var(--vao-dim); font-size: 12px;">
           Aguardando anúncios do mercado...
         </div>
       `;
@@ -768,6 +954,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (st.includes('disparado') || st.includes('comprando')) statusClass = 'disparado';
       else if (st.includes('agendado') || st.includes('limite') || st.includes('slot')) statusClass = 'aviso';
       else if (st.includes('erro') || st.includes('falhou') || st.includes('rejeitado') || st.includes('recusado')) statusClass = 'erro';
+      if (st.includes('perdeu') || st.includes('bloqueado')) statusClass = 'aviso';
+      else if (st.includes('no sorteio')) statusClass = 'disparado';
 
       const d = new Date(l.timestamp || Date.now());
       const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
@@ -824,20 +1012,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
 
+      // O que vem do jogo (nome, vendedor, detalhe) é texto: escapado antes de entrar no HTML.
+      const nomeE = escHtml(targetName), sellerE = escHtml(seller), detE = escHtml(cleanDetails);
       row.innerHTML = `
         <div class="log-row-top">
           <div class="log-target-group">
-            <span class="log-time">[${timeStr}]</span>
+            <span class="log-time">${escHtml(timeStr)}</span>
             ${iconHtml}
-            <span class="log-target" title="${targetName}">${targetName}</span>
-            ${seller ? `<span class="log-seller" title="Vendedor: ${seller}">de <b>@${seller}</b></span>` : ''}
+            <span class="log-target" title="${nomeE}">${nomeE}</span>
+            ${seller ? `<span class="log-seller" title="Vendedor: ${sellerE}">de <b>@${sellerE}</b></span>` : ''}
           </div>
-          <span class="log-status-tag ${statusClass}">${l.status || 'OK'}</span>
+          <span class="log-status-tag ${statusClass}">${escHtml(STATUS_TEXTO[l.status] || l.status || 'OK')}</span>
         </div>
         <div class="log-detail">
-          ${priceSummary ? `<span class="log-price">${priceSummary}</span>` : ''}
+          ${priceSummary ? `<span class="log-price">${escHtml(priceSummary)}</span>` : ''}
           ${priceSummary && cleanDetails ? ' · ' : ''}
-          <span class="log-desc">${cleanDetails}</span>
+          <span class="log-desc">${detE}</span>
         </div>
       `;
 
@@ -864,6 +1054,92 @@ document.addEventListener('DOMContentLoaded', () => {
   function saveAndSyncConfig() {
     sendToActiveTab({ action: 'UPDATE_SNIPER_CONFIG', config: globalConfig });
   }
+
+  // Sem aba do pokeidle.io aberta o sniper não vê o mercado: avisa no topo em vez de deixar "Carregando..." parado.
+  function checarJogoAberto() {
+    if (typeof chrome === 'undefined' || !chrome.tabs || !chrome.tabs.query) return;
+    chrome.tabs.query({}, (tabs) => {
+      const aberto = Array.isArray(tabs) && tabs.some(t => t && t.url && /^https?:\/\/([\w-]+\.)*pokeidle\.io(\/|$)/.test(t.url));
+      const aviso = document.getElementById('aviso-sem-jogo');
+      if (aviso) aviso.hidden = aberto;
+      const carregando = document.getElementById('txt-carregando-anuncios');
+      if (carregando) carregando.textContent = aberto ? 'Carregando seus anúncios à venda...' : 'Abra o pokeidle.io numa aba para ver seus anúncios à venda.';
+    });
+  }
+  checarJogoAberto();
+  setInterval(checarJogoAberto, 5000);
+
+  // =========================================================================
+  // NOVIDADES: abre uma vez depois de cada atualização (texto em novidades.js)
+  // =========================================================================
+  const versaoAtual = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest)
+    ? chrome.runtime.getManifest().version : '0';
+  const cmpVersao = (a, b) => {
+    const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      const d = (x[i] || 0) - (y[i] || 0);
+      if (d) return d > 0 ? 1 : -1;
+    }
+    return 0;
+  };
+  const modalNovidades = document.getElementById('modal-novidades');
+  const corpoNovidades = document.getElementById('novidades-corpo');
+  const lblVersao = document.getElementById('lbl-versao');
+  if (lblVersao && versaoAtual !== '0') lblVersao.textContent = `PokéIdle Rotom Assistant v${versaoAtual}`;
+
+  function abrirNovidades(lista) {
+    if (!modalNovidades || !corpoNovidades || !lista.length) return;
+    // Da mais antiga para a mais nova: quem pulou versões lê na ordem em que as coisas chegaram.
+    corpoNovidades.innerHTML = lista.slice().sort((a, b) => cmpVersao(a.versao, b.versao)).map(n => `
+      <section>
+        <h4 class="novidade-versao">Versão ${escHtml(n.versao)}<small>${escHtml(n.data || '')}</small></h4>
+        ${(n.itens || []).map(it => `<div class="novidade-item"><b>${escHtml(it.titulo)}</b>${it.texto ? `<p>${escHtml(it.texto)}</p>` : ''}</div>`).join('')}
+      </section>`).join('');
+    modalNovidades.classList.add('open');
+    const ok = document.getElementById('btn-novidades-ok');
+    if (ok) ok.focus();
+  }
+  function fecharNovidades() {
+    if (!modalNovidades) return;
+    modalNovidades.classList.remove('open');
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.set({ rotom_versao_vista: versaoAtual, rotom_novidades_pendente: false });
+    }
+    try { chrome.action && chrome.action.setBadgeText({ text: '' }); } catch (e) {}
+  }
+  ['btn-novidades-ok', 'btn-novidades-x'].forEach(id => {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener('click', fecharNovidades);
+  });
+  if (modalNovidades) {
+    modalNovidades.addEventListener('click', (e) => { if (e.target === modalNovidades) fecharNovidades(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modalNovidades.classList.contains('open')) fecharNovidades(); });
+  }
+  const btnNovidades = document.getElementById('btn-novidades');
+  if (btnNovidades) btnNovidades.addEventListener('click', () => abrirNovidades(window.ROTOM_NOVIDADES || []));
+
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get(['rotom_versao_vista', 'rotom_versao_anterior', 'rotom_sniper_config', 'rotom_sniper_rules'], (res) => {
+      res = res || {};
+      // Versão que a pessoa já viu. Sem registro: quem já usava (tem configuração) veio da anterior a esta
+      // (o Chrome conta qual no onInstalled; sem isso, 1.5.7, a última da loja antes das Novidades).
+      // Instalação nova não mostra nada.
+      let vista = res.rotom_versao_vista;
+      if (!vista) {
+        const usava = Boolean(res.rotom_sniper_config) || (Array.isArray(res.rotom_sniper_rules) && res.rotom_sniper_rules.length > 0);
+        vista = usava ? (res.rotom_versao_anterior || '1.5.7') : versaoAtual;
+      }
+      const novas = (window.ROTOM_NOVIDADES || []).filter(n => cmpVersao(n.versao, vista) > 0 && cmpVersao(n.versao, versaoAtual) <= 0);
+      if (novas.length) abrirNovidades(novas);
+      else chrome.storage.local.set({ rotom_versao_vista: versaoAtual, rotom_novidades_pendente: false });
+    });
+  }
+
+  // O texto ao lado do interruptor da reposição diz o estado real (antes dizia "Ligada" sempre).
+  const repLigada = document.getElementById('rep-enabled');
+  const repTxt = document.getElementById('rep-enabled-txt');
+  const repAtualizarTxt = () => { if (repLigada && repTxt) repTxt.textContent = repLigada.checked ? 'Ligada' : 'Desligada'; };
+  if (repLigada) { repLigada.addEventListener('change', repAtualizarTxt); setInterval(repAtualizarTxt, 1000); repAtualizarTxt(); }
 
   function sendToActiveTab(message) {
     // 1. Salva imediatamente no chrome.storage.local (ativa reativamente o onChanged em todas as abas/janelas)
@@ -933,32 +1209,40 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     };
 
-    const bindNum = (el, prop, propCompat) => {
-      if (el) {
-        const update = (e) => {
-          const raw = String(e.target.value || '').trim();
-          const val = raw === '' ? 0 : (Number(raw) || 0);
-          globalConfig[prop] = val;
-          if (propCompat) globalConfig[propCompat] = val;
-          saveAndSyncConfig();
-        };
-        el.addEventListener('input', update);
-        el.addEventListener('change', update);
-      }
+    // Salva só quando o jogador termina de digitar (Enter ou sair do campo), nunca a cada tecla.
+    // moeda: pede confirmação se o teto for perigoso; nome: entra no histórico de tetos.
+    const bindNum = (el, prop, propCompat, moeda, nome) => {
+      if (!el) return;
+      el.addEventListener('change', (e) => {
+        const raw = String(e.target.value || '').trim();
+        const val = raw === '' ? 0 : (Number(raw) || 0);
+        const old = Number(globalConfig[prop]) || 0;
+        if (val === old) return;
+        if (moeda && !confirmarTeto(nome, val, old, moeda, 0)) {
+          e.target.value = old > 0 ? old : '';
+          refreshTetoHints();
+          return;
+        }
+        globalConfig[prop] = val;
+        if (propCompat) globalConfig[propCompat] = val;
+        if (nome) registrarAlteracaoTeto(nome, prop, old, val);
+        saveAndSyncConfig();
+        refreshTetoHints();
+      });
     };
 
     bindRadarCheck(chkGlobalShiny, 'snipeAnyShiny');
-    bindNum(cfgShinyCoins, 'maxPriceShinyGold');
-    bindNum(cfgShinyGemas, 'maxPriceShinyGems', 'maxPriceShinyDiamonds');
+    bindNum(cfgShinyCoins, 'maxPriceShinyGold', null, 'gold', 'Radar Shiny');
+    bindNum(cfgShinyGemas, 'maxPriceShinyGems', 'maxPriceShinyDiamonds', 'orb', 'Radar Shiny');
 
     bindRadarCheck(chkGlobalP5, 'snipeAnyP5');
-    bindNum(cfgP5Coins, 'maxPriceP5Gold');
-    bindNum(cfgP5Gemas, 'maxPriceP5Gems', 'maxPriceP5Diamonds');
+    bindNum(cfgP5Coins, 'maxPriceP5Gold', null, 'gold', 'Radar P5');
+    bindNum(cfgP5Gemas, 'maxPriceP5Gems', 'maxPriceP5Diamonds', 'orb', 'Radar P5');
 
     bindRadarCheck(chkGlobalNote, 'snipeByNote');
     bindNum(cfgNoteVal, 'minNote');
-    bindNum(cfgNoteCoins, 'maxPriceNoteGold');
-    bindNum(cfgNoteGemas, 'maxPriceNoteGems', 'maxPriceNoteDiamonds');
+    bindNum(cfgNoteCoins, 'maxPriceNoteGold', null, 'gold', 'Radar Nota');
+    bindNum(cfgNoteGemas, 'maxPriceNoteGems', 'maxPriceNoteDiamonds', 'orb', 'Radar Nota');
 
     // Filtro (não consome slot): Radar ignora variantes Outland
     if (chkGlobalIgnoreOutland) {
@@ -969,6 +1253,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
   bindGlobalConfig();
+
+  // Dicas dos campos de teto (valor por extenso + aviso de teto alto)
+  const regraEditada = () => sniperRules.find(x => x.id === editingRuleId) || null;
+  attachTetoHint(inputRuleCoins, 'gold', () => (selectedItemObj ? selectedItemObj.id : 0), null);
+  attachTetoHint(inputRuleGemas, 'orb', () => (selectedItemObj ? selectedItemObj.id : 0), null);
+  attachTetoHint(editRuleCoins, 'gold', () => (regraEditada() || {}).targetId || 0, () => Number((regraEditada() || {}).maxPriceGold) || 0);
+  attachTetoHint(editRuleGemas, 'orb', () => (regraEditada() || {}).targetId || 0, () => { const r = regraEditada() || {}; return Number(r.maxPriceGems || r.maxPriceDiamonds) || 0; });
+  attachTetoHint(cfgShinyCoins, 'gold', null, () => globalConfig.maxPriceShinyGold);
+  attachTetoHint(cfgShinyGemas, 'orb', null, () => globalConfig.maxPriceShinyGems);
+  attachTetoHint(cfgP5Coins, 'gold', null, () => globalConfig.maxPriceP5Gold);
+  attachTetoHint(cfgP5Gemas, 'orb', null, () => globalConfig.maxPriceP5Gems);
+  attachTetoHint(cfgNoteCoins, 'gold', null, () => globalConfig.maxPriceNoteGold);
+  attachTetoHint(cfgNoteGemas, 'orb', null, () => globalConfig.maxPriceNoteGems);
+
+  const btnTetoAudit = document.getElementById('btn-teto-audit');
+  if (btnTetoAudit) btnTetoAudit.addEventListener('click', abrirHistoricoTetos);
 
   function applyConfigToUI(cfg) {
     if (!cfg) return;
@@ -1003,6 +1303,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (cfgNoteGemas) cfgNoteGemas.value = (globalConfig.maxPriceNoteGems > 0 ? globalConfig.maxPriceNoteGems : (globalConfig.maxPriceNoteDiamonds > 0 ? globalConfig.maxPriceNoteDiamonds : ''));
 
     if (chkGlobalIgnoreOutland) chkGlobalIgnoreOutland.checked = Boolean(globalConfig.ignoreOutland);
+
+    refreshTetoHints();
 
     updateSlotsDisplay();
   }
@@ -1274,7 +1576,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     } catch (err) {
       console.error('[Rotom Cockpit]: Erro ao gerar QR Code do Pix:', err);
-      pixQrcodeContainer.innerHTML = '<span style="color: #c00; font-size: 10px;">Erro ao gerar QR Code</span>';
+      pixQrcodeContainer.innerHTML = '<span style="color: #c00; font-size: 12px;">Erro ao gerar QR Code</span>';
     }
   }
 
@@ -1463,7 +1765,7 @@ document.addEventListener('DOMContentLoaded', () => {
       containerMyListingsList.innerHTML = `
         <div style="grid-column: 1 / -1; text-align: center; padding: 40px 10px; color: var(--sobre-mad-dim);">
           <p style="font-size: 11px; margin: 0 0 6px 0;">Você não possui nenhum anúncio ativo no mercado da comunidade.</p>
-          <span style="font-size: 9.5px; opacity: 0.75;">Quando colocar itens ou Pokémons à venda no jogo, eles aparecerão aqui organizados com opção de cancelamento imediato.</span>
+          <span style="font-size: 12px; opacity: 0.75;">Quando colocar itens ou Pokémons à venda no jogo, eles aparecerão aqui organizados com opção de cancelamento imediato.</span>
         </div>
       `;
       return;
@@ -1490,15 +1792,15 @@ document.addEventListener('DOMContentLoaded', () => {
           ? window.getRotomPokemonSprite(f, isShiny)
           : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${isShiny ? 'shiny/' : ''}${f.speciesId || f.pokemonId || 1}.png`;
 
-        if (isShiny) badgeExtra += '<span class="shiny-tag" style="font-size: 8px; padding: 1px 4px; background: #e6b800; color: #000; font-weight: 900; border-radius: 0px;">★ SHINY</span> ';
+        if (isShiny) badgeExtra += '<span class="shiny-tag" style="font-size: 10.5px; padding: 1px 4px; background: #e6b800; color: #000; font-weight: 900; border-radius: 0px;">★ SHINY</span> ';
         if (f.level) categorySub += `Nv. ${f.level} `;
 
         // Atributos Oficiais do PokéIdle: P, Q, IV e N
         if (typeof window.getRotomPokemonAttributesHtml === 'function') {
           badgeExtra += window.getRotomPokemonAttributesHtml(f, { compacto: true });
         } else {
-          if (f.potencia && f.potencia >= 5) badgeExtra += '<span class="p5-tag" style="font-size: 8px; padding: 1px 4px; background: #9b5de5; color: #fff; font-weight: 900; border-radius: 0px;">P5</span> ';
-          else if (f.potencia) badgeExtra += `<span style="font-size: 8px; color: var(--rx-luz); font-weight: 700;">P${f.potencia}</span> `;
+          if (f.potencia && f.potencia >= 5) badgeExtra += '<span class="p5-tag" style="font-size: 10.5px; padding: 1px 4px; background: #9b5de5; color: #fff; font-weight: 900; border-radius: 0px;">P5</span> ';
+          else if (f.potencia) badgeExtra += `<span style="font-size: 10.5px; color: var(--rx-luz); font-weight: 700;">P${f.potencia}</span> `;
           if (f.nota) categorySub += `· Nota ${Number(f.nota).toFixed(1)}`;
         }
       } else {
@@ -1509,7 +1811,7 @@ document.addEventListener('DOMContentLoaded', () => {
           itemName = f.caixaTipo === 'founder' ? 'Founder Box' : (f.caixaTipo === 'cofounder' ? 'Co-Founder Box' : (f.nome || 'Box Especial'));
           itemIcon = f.caixaTipo === 'founder' ? 'https://pokeidle.io/img/itens/caixa-fundador.png' : 'https://pokeidle.io/img/itens/caixa-cofundador.png';
           categorySub = 'Caixa Especial';
-          if (f.serie) badgeExtra += `<span style="font-size: 8px; color: var(--ouro); font-weight: 700;">#${f.serie}</span>`;
+          if (f.serie) badgeExtra += `<span style="font-size: 10.5px; color: var(--ouro); font-weight: 700;">#${f.serie}</span>`;
         } else {
           let rotomIt = null;
           if (typeof window.getRotomItem === 'function') {
@@ -1519,7 +1821,7 @@ document.addEventListener('DOMContentLoaded', () => {
             itemName = rotomIt.name;
             itemIcon = typeof window.getItemIconUrl === 'function' ? window.getItemIconUrl(rotomIt) : (rotomIt.icon || 'icons/ouro.png');
             categorySub = rotomIt.categoryLabel || rotomIt.category || 'Item';
-            if (rotomIt.type) badgeExtra += `<span style="font-size: 7.5px; padding: 1px 4px; background: rgba(255,255,255,0.15); border-radius: 0px;">${rotomIt.type}</span>`;
+            if (rotomIt.type) badgeExtra += `<span style="font-size: 10.5px; padding: 1px 4px; background: rgba(255,255,255,0.15); border-radius: 0px;">${rotomIt.type}</span>`;
           } else {
             itemName = f.nome || an.itemNome || `Item #${itemId || '?'}`;
             itemIcon = typeof window.getItemIconUrl === 'function' ? window.getItemIconUrl(itemId) : 'icons/ouro.png';
@@ -1530,7 +1832,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const isGemas = (an.moeda === 'orb' || an.moeda === 'gems' || an.moeda === 'diamonds');
       const moedaIcon = isGemas ? 'icons/orbe.png' : 'icons/ouro.png';
-      const moedaNome = isGemas ? 'Gemas' : 'GP';
+      const moedaNome = isGemas ? 'Gemas' : 'Coins';
       const precoUnit = Number(an.preco || an.unitPrice || 0);
       const qtd = Number(an.qtd || an.quantidade || 1);
       const precoTotal = precoUnit * qtd;
@@ -1543,20 +1845,20 @@ document.addEventListener('DOMContentLoaded', () => {
           <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;">
             <span style="color: #fff; font-weight: 700; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${itemName}">${itemName}</span>
             <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
-              ${categorySub ? `<span style="font-size: 8px; color: var(--sobre-mad-dim);">${categorySub}</span>` : ''}
+              ${categorySub ? `<span style="font-size: 10.5px; color: var(--sobre-mad-dim);">${categorySub}</span>` : ''}
               ${badgeExtra}
             </div>
-            <span style="font-size: 8.5px; color: var(--sobre-mad);">Qtd: <b style="color: #fff;">${qtd.toLocaleString()}</b> un</span>
+            <span style="font-size: 11px; color: var(--sobre-mad);">Qtd: <b style="color: #fff;">${qtd.toLocaleString()}</b> un</span>
           </div>
         </div>
 
         <div class="vao" style="display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: 0px;">
           <div style="display: flex; flex-direction: column; gap: 1px;">
-            <span style="font-size: 8px; color: var(--vao-dim); text-transform: uppercase;">Preço Unit / Total:</span>
-            <div style="display: flex; align-items: center; gap: 4px; font-size: 9.5px; color: ${isGemas ? 'var(--gemas)' : 'var(--coins)'}; font-variant-numeric: tabular-nums;">
+            <span style="font-size: 10.5px; color: var(--vao-dim); text-transform: uppercase;">Preço Unit / Total:</span>
+            <div style="display: flex; align-items: center; gap: 4px; font-size: 12px; color: ${isGemas ? 'var(--gemas)' : 'var(--coins)'}; font-variant-numeric: tabular-nums;">
               <img src="${moedaIcon}" style="width: 12px; height: 12px; object-fit: contain;">
               <b>${precoUnit.toLocaleString()}</b> ${moedaNome}
-              <span style="color: var(--vao-dim); font-size: 8px;">(Total: ${precoTotal.toLocaleString()})</span>
+              <span style="color: var(--vao-dim); font-size: 10.5px;">(Total: ${precoTotal.toLocaleString()})</span>
             </div>
           </div>
           <button type="button" class="btn btn-cancelar btn-mini btn-cancel-listing" data-id="${an.id}" title="Cancelar anúncio e devolver para o inventário">
@@ -1665,7 +1967,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sectionItems.length > 0) {
           const header = document.createElement('div');
           header.className = 'catalog-section-title';
-          header.innerHTML = `<span>${sec.title}</span><span style="font-size: 8.5px; opacity: 0.75;">${sectionItems.length} itens</span>`;
+          header.innerHTML = `<span>${sec.title}</span><span style="font-size: 11px; opacity: 0.75;">${sectionItems.length} itens</span>`;
           containerCommunityItemsList.appendChild(header);
 
           sectionItems.forEach(it => {
@@ -1704,12 +2006,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const minOrb = Number(data.minOrb || data.gems || data.orb || 0);
     const totalOffers = Number(data.anuncios || data.total || data.count || 0);
 
-    const goldDisplay = minGold > 0 ? `${minGold.toLocaleString()} GP` : '—';
+    const goldDisplay = minGold > 0 ? `${minGold.toLocaleString('pt-BR')} Coins` : '—';
     const gemsDisplay = minOrb > 0 ? `${minOrb.toLocaleString()} Gemas` : '—';
 
     let typeTag = '';
     if (it.type) {
-      typeTag = `<span style="font-size: 7.5px; padding: 1px 5px; background: rgba(0,0,0,0.35); border: 1px solid var(--mad-linha); color: var(--ouro); font-weight: 700;">${it.type}</span>`;
+      typeTag = `<span style="font-size: 10.5px; padding: 1px 5px; background: rgba(0,0,0,0.35); border: 1px solid var(--mad-linha); color: var(--ouro); font-weight: 700;">${it.type}</span>`;
     }
 
     card.innerHTML = `
@@ -1720,20 +2022,20 @@ document.addEventListener('DOMContentLoaded', () => {
         <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;">
           <span style="color: #fff; font-weight: 700; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${it.name}">${it.name}</span>
           <div style="display: flex; align-items: center; gap: 4px;">
-            <span style="font-size: 8px; color: var(--sobre-mad-dim);">${it.categoryLabel || it.category || 'Item'}</span>
+            <span style="font-size: 10.5px; color: var(--sobre-mad-dim);">${it.categoryLabel || it.category || 'Item'}</span>
             ${typeTag}
           </div>
         </div>
       </div>
 
       <div class="vao" style="padding: 5px 8px; display: flex; flex-direction: column; gap: 3px; border-radius: 0px;">
-        <div style="display: flex; align-items: center; justify-content: space-between; font-size: 9px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; font-size: 11.5px;">
           <span style="color: var(--vao-dim); display: flex; align-items: center; gap: 3px;">
             <img src="icons/ouro.png" style="width: 11px; height: 11px; object-fit: contain;"> Menor em Coins:
           </span>
           <b style="color: ${minGold > 0 ? 'var(--coins)' : 'var(--vao-dim)'}; font-variant-numeric: tabular-nums;">${goldDisplay}</b>
         </div>
-        <div style="display: flex; align-items: center; justify-content: space-between; font-size: 9px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; font-size: 11.5px;">
           <span style="color: var(--vao-dim); display: flex; align-items: center; gap: 3px;">
             <img src="icons/orbe.png" style="width: 11px; height: 11px; object-fit: contain;"> Menor em Gemas:
           </span>
@@ -1742,14 +2044,14 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
 
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px; padding-top: 2px;">
-        <span style="font-size: 8.5px; ${totalOffers > 0 ? 'color: var(--verde); font-weight: 700;' : 'color: var(--sobre-mad-dim);'}">
+        <span style="font-size: 11px; ${totalOffers > 0 ? 'color: var(--verde); font-weight: 700;' : 'color: var(--sobre-mad-dim);'}">
           ${totalOffers > 0 ? `🟢 ${totalOffers} oferta${totalOffers > 1 ? 's' : ''}` : '⚪ Sem ofertas'}
         </span>
         <div style="display: flex; gap: 4px;">
-          <button type="button" class="btn btn-roxo btn-mini btn-open-item-offers" data-id="${it.id}" style="font-size: 8px; padding: 0 6px; height: 20px;" title="Ver ofertas deste item na comunidade">
+          <button type="button" class="btn btn-roxo btn-mini btn-open-item-offers" data-id="${it.id}" style="font-size: 10.5px; padding: 0 6px; height: 20px;" title="Ver ofertas deste item na comunidade">
             Ver Ofertas
           </button>
-          <button type="button" class="btn apagado btn-mini btn-quick-sniper-rule" data-id="${it.id}" style="font-size: 8px; padding: 0 6px; height: 20px;" title="Criar regra de sniper no painel">
+          <button type="button" class="btn apagado btn-mini btn-quick-sniper-rule" data-id="${it.id}" style="font-size: 10.5px; padding: 0 6px; height: 20px;" title="Criar regra de sniper no painel">
             + Sniper
           </button>
         </div>
@@ -1885,7 +2187,7 @@ document.addEventListener('DOMContentLoaded', () => {
     currentOffersMoeda = cleanMoeda;
     const moedaLabel = cleanMoeda === 'orb' ? 'Gemas' : 'Coins (GP)';
 
-    containerOffersSellers.innerHTML = `<div style="text-align: center; padding: 25px; color: var(--vao-dim); font-size: 10px;">Buscando ofertas em ${moedaLabel}...</div>`;
+    containerOffersSellers.innerHTML = `<div style="text-align: center; padding: 25px; color: var(--vao-dim); font-size: 12px;">Buscando ofertas em ${moedaLabel}...</div>`;
     sendToActiveTab({ action: 'FETCH_ITEM_OFFERS', itemId: Number(itemId), moeda: cleanMoeda });
   }
 
@@ -1894,7 +2196,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!selectedMarketItem) return;
 
     if (!currentItemOffersData) {
-      containerOffersSellers.innerHTML = '<div style="text-align: center; padding: 25px; color: var(--vao-dim); font-size: 10px;">Aguardando ofertas do mercado...</div>';
+      containerOffersSellers.innerHTML = '<div style="text-align: center; padding: 25px; color: var(--vao-dim); font-size: 12px;">Aguardando ofertas do mercado...</div>';
       return;
     }
 
@@ -1906,11 +2208,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const offers = currentItemOffersData.linhas || currentItemOffersData.offers || [];
     const isGemas = (currentOffersMoeda === 'gems' || currentOffersMoeda === 'orb');
     const moedaIcon = isGemas ? 'icons/orbe.png' : 'icons/ouro.png';
-    const moedaLabel = isGemas ? 'Gemas' : 'GP';
+    const moedaLabel = isGemas ? 'Gemas' : 'Coins';
 
     if (!Array.isArray(offers) || offers.length === 0) {
       containerOffersSellers.innerHTML = `
-        <div style="text-align: center; padding: 25px; color: var(--vao-dim); font-size: 10px;">
+        <div style="text-align: center; padding: 25px; color: var(--vao-dim); font-size: 12px;">
           Nenhum vendedor ofertando este item em ${moedaLabel} no momento.
         </div>
       `;
@@ -1935,17 +2237,17 @@ document.addEventListener('DOMContentLoaded', () => {
       row.innerHTML = `
         <div style="display: flex; flex-direction: column; gap: 2px;">
           <div style="display: flex; align-items: center; gap: 6px;">
-            <span style="font-size: 10px; font-weight: 700; color: #fff;">${vendedor}</span>
-            <span style="font-size: 8px; color: var(--sobre-mad-dim);">Qtd: <b style="color: #fff;">${qtd.toLocaleString()}</b> un</span>
+            <span style="font-size: 12px; font-weight: 700; color: #fff;">${vendedor}</span>
+            <span style="font-size: 10.5px; color: var(--sobre-mad-dim);">Qtd: <b style="color: #fff;">${qtd.toLocaleString()}</b> un</span>
           </div>
-          <div style="display: flex; align-items: center; gap: 4px; font-size: 9.5px; color: ${isGemas ? 'var(--gemas)' : 'var(--coins)'}; font-variant-numeric: tabular-nums;">
+          <div style="display: flex; align-items: center; gap: 4px; font-size: 12px; color: ${isGemas ? 'var(--gemas)' : 'var(--coins)'}; font-variant-numeric: tabular-nums;">
             <img src="${moedaIcon}" style="width: 12px; height: 12px; object-fit: contain;">
             <b>${preco.toLocaleString()}</b> ${moedaLabel} / un
-            ${qtd > 1 ? `<span style="font-size: 8px; color: var(--vao-dim);">(Total: ${precoTotal.toLocaleString()})</span>` : ''}
+            ${qtd > 1 ? `<span style="font-size: 10.5px; color: var(--vao-dim);">(Total: ${precoTotal.toLocaleString()})</span>` : ''}
           </div>
         </div>
 
-        <button type="button" class="btn btn-roxo btn-mini btn-buy-offer" data-id="${off.id}" style="font-size: 8.5px; height: 24px; padding: 0 8px;">
+        <button type="button" class="btn btn-roxo btn-mini btn-buy-offer" data-id="${off.id}" style="font-size: 11px; height: 24px; padding: 0 8px;">
           Comprar
         </button>
       `;
@@ -1997,4 +2299,44 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
   } catch (e) {}
+
+  // ---- Reposição automática na loja do NPC (config em rotom_reposicao_config; o injected.js aplica) ----
+  (function reposicaoUI() {
+    const PADRAO = {
+      enabled: false, reservaGold: 0,
+      grupos: { bola: { ativo: true, id: 4, min: 200, alvo: 1000 }, pocao: { ativo: true, id: 203, min: 50, alvo: 300 }, revive: { ativo: true, id: 206, min: 10, alvo: 50 } }
+    };
+    const el = (id) => document.getElementById(id);
+    if (!el('rep-enabled')) return;
+    const GRUPOS = ['bola', 'pocao', 'revive'];
+
+    function preencher(cfg) {
+      cfg = Object.assign({}, PADRAO, cfg || {});
+      el('rep-enabled').checked = Boolean(cfg.enabled);
+      el('rep-reserva').value = cfg.reservaGold || 0;
+      GRUPOS.forEach((g) => {
+        const v = Object.assign({}, PADRAO.grupos[g], (cfg.grupos || {})[g] || {});
+        el(`rep-${g}-ativo`).checked = v.ativo !== false;
+        el(`rep-${g}-id`).value = String(v.id);
+        el(`rep-${g}-min`).value = v.min;
+        el(`rep-${g}-alvo`).value = v.alvo;
+      });
+    }
+
+    function ler() {
+      const grupos = {};
+      GRUPOS.forEach((g) => {
+        const min = Math.max(0, Math.floor(Number(el(`rep-${g}-min`).value) || 0));
+        let alvo = Math.max(0, Math.floor(Number(el(`rep-${g}-alvo`).value) || 0));
+        if (alvo < min) { alvo = min; el(`rep-${g}-alvo`).value = alvo; } // "completar até" nunca abaixo do gatilho
+        grupos[g] = { ativo: el(`rep-${g}-ativo`).checked, id: Number(el(`rep-${g}-id`).value), min, alvo };
+      });
+      return { enabled: el('rep-enabled').checked, reservaGold: Math.max(0, Math.floor(Number(el('rep-reserva').value) || 0)), grupos };
+    }
+
+    chrome.storage.local.get(['rotom_reposicao_config'], (res) => preencher(res.rotom_reposicao_config));
+    document.querySelectorAll('[data-rep]').forEach((inp) => {
+      inp.addEventListener('change', () => chrome.storage.local.set({ rotom_reposicao_config: ler() }));
+    })
+  })();
 });
