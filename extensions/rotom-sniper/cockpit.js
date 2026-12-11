@@ -1059,7 +1059,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function checarJogoAberto() {
     if (typeof chrome === 'undefined' || !chrome.tabs || !chrome.tabs.query) return;
     chrome.tabs.query({}, (tabs) => {
-      const aberto = Array.isArray(tabs) && tabs.some(t => t && t.url && t.url.includes('pokeidle.io'));
+      const aberto = Array.isArray(tabs) && tabs.some(t => t && t.url && /^https?:\/\/([\w-]+\.)*pokeidle\.io(\/|$)/.test(t.url));
       const aviso = document.getElementById('aviso-sem-jogo');
       if (aviso) aviso.hidden = aberto;
       const carregando = document.getElementById('txt-carregando-anuncios');
