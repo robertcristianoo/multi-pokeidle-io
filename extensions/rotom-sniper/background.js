@@ -35,6 +35,25 @@ async function openCockpitWindow() {
 
 chrome.action.onClicked.addListener(openCockpitWindow);
 
+// Atualizou: selo "novo" no ícone e aviso no jogo até a pessoa abrir as Novidades no cockpit.
+function mostrarSeloNovo() {
+  try {
+    chrome.action.setBadgeBackgroundColor({ color: '#ba5ad1' });
+    chrome.action.setBadgeText({ text: 'novo' });
+  } catch (e) {}
+}
+chrome.runtime.onInstalled.addListener((d) => {
+  if (d.reason !== 'update' || !d.previousVersion || d.previousVersion === chrome.runtime.getManifest().version) return;
+  chrome.storage.local.get(['rotom_versao_vista'], (res) => {
+    const patch = { rotom_novidades_pendente: true };
+    if (!res || !res.rotom_versao_vista) patch.rotom_versao_anterior = d.previousVersion;
+    chrome.storage.local.set(patch, mostrarSeloNovo);
+  });
+});
+chrome.runtime.onStartup.addListener(() => {
+  chrome.storage.local.get(['rotom_novidades_pendente'], (res) => { if (res && res.rotom_novidades_pendente) mostrarSeloNovo(); });
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg && msg.action === 'OPEN_COCKPIT') {
     openCockpitWindow();

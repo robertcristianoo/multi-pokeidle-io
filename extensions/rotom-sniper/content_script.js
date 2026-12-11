@@ -56,7 +56,31 @@
   // Injeta items_db.js e imediatamente injected.js no contexto da página
   injectScript('items_db.js', () => {
     injectScript('injected.js', () => {
-      safeStorageGet(['rotom_sniper_rules', 'rotom_sniper_config', 'rotom_sniper_enabled'], (res) => {
+      safeStorageGet(['rotom_novidades_pendente', 'rotom_novidades_avisado'], (res) => {
+        if (!res.rotom_novidades_pendente || res.rotom_novidades_avisado === chrome.runtime.getManifest().version) return;
+        const versao = chrome.runtime.getManifest().version;
+        setTimeout(() => window.postMessage({ source: 'ROTOM_POPUP', type: 'AVISO_NOVIDADES', versao }, '*'), 4000);
+        safeStorageSet({ rotom_novidades_avisado: versao });
+      });
+      safeStorageGet(['rotom_reposicao_config'], (res) => {
+        window.postMessage({ source: 'ROTOM_POPUP', type: 'INIT_REPOSICAO', config: res.rotom_reposicao_config || {} }, '*');
+      });
+      safeStorageGet(['rotom_sniper_rules', 'rotom_sniper_config', 'rotom_sniper_enabled', 'rotom_teto_audit', 'rotom_migracao_159'], (res) => {
+        // v1.5.9: o teto em Coins do Radar vinha preenchido (Shiny e Nota 50.000, P5 100.000) e comprava em
+        // Coins mesmo quando o jogador só configurou Gemas. Uma vez só: o teto que ainda está no valor de
+        // fábrica e nunca foi mexido (sem registro no histórico de tetos) vira 0 = não compra em Coins.
+        if (res.rotom_sniper_config && !res.rotom_migracao_159) {
+          const audit = Array.isArray(res.rotom_teto_audit) ? res.rotom_teto_audit : [];
+          const fabrica = { maxPriceShinyGold: 50000, maxPriceP5Gold: 100000, maxPriceNoteGold: 50000 };
+          Object.keys(fabrica).forEach((k) => {
+            if (Number(res.rotom_sniper_config[k]) === fabrica[k] && !audit.some((x) => x && x.campo === k)) {
+              res.rotom_sniper_config[k] = 0;
+            }
+          });
+          safeStorageSet({ rotom_sniper_config: res.rotom_sniper_config, rotom_migracao_159: Date.now() });
+        } else if (!res.rotom_migracao_159) {
+          safeStorageSet({ rotom_migracao_159: Date.now() });
+        }
         window.postMessage({
           source: 'ROTOM_POPUP',
           type: 'INIT_SNIPER',
@@ -64,16 +88,16 @@
           rules: res.rotom_sniper_rules || [],
           globalConfig: res.rotom_sniper_config || {
             snipeAnyShiny: false,
-            maxPriceShinyGold: 50000,
+            maxPriceShinyGold: 0,
             maxPriceShinyGems: 0,
             maxPriceShinyDiamonds: 0,
             snipeAnyP5: false,
-            maxPriceP5Gold: 100000,
+            maxPriceP5Gold: 0,
             maxPriceP5Gems: 0,
             maxPriceP5Diamonds: 0,
             snipeByNote: false,
             minNote: 7.0,
-            maxPriceNoteGold: 50000,
+            maxPriceNoteGold: 0,
             maxPriceNoteGems: 0,
             maxPriceNoteDiamonds: 0,
             ignoreOutland: false, // Radar global ignora variantes Outland (speciesId #2001+; legado 10501+)
@@ -182,6 +206,10 @@
         if (changes.rotom_sniper_rules !== undefined) {
           const rules = Array.isArray(changes.rotom_sniper_rules.newValue) ? changes.rotom_sniper_rules.newValue : [];
           window.postMessage({ source: 'ROTOM_POPUP', type: 'UPDATE_SNIPER_RULES', rules }, '*');
+        }
+
+        if (changes.rotom_reposicao_config !== undefined) {
+          window.postMessage({ source: 'ROTOM_POPUP', type: 'UPDATE_REPOSICAO', config: changes.rotom_reposicao_config.newValue || {} }, '*');
         }
 
         if (changes.rotom_sniper_config !== undefined) {
