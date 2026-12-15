@@ -399,6 +399,12 @@ function loadExtensions() {
   } catch (err) {
     console.error('falha ao carregar a auto-reposição:', err);
   }
+  // Market repricer (📉): also separate, so an error in it cannot bring down the other extensions
+  try {
+    exts.push(require('./repricer')({ getSlots: () => slots, sendLog }));
+  } catch (err) {
+    console.error('failed to load the market repricer:', err);
+  }
   // Módulos adicionais (pasta ignorada pelo git; sem ela, nada é carregado)
   exts.push(...carregarExtras(montarHost()));
 }

@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title data-i18n="repricer.page.title">Market repricer</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #1b1220; color: #eee; font: 13px "Segoe UI", sans-serif; }
+  body { padding: 16px 18px; }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  .sub { color: #a99bb8; margin-bottom: 10px; }
+  .aviso { background: #3b2a12; border: 1px solid #b45309; color: #fde68a; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; line-height: 1.45; }
+  .aviso a { color: #fcd34d; }
+  .status { margin: 0 0 10px; color: #cfc6d6; line-height: 1.5; }
+  .ok { color: #9ee6b0; }
+  .alerta { color: #fca5a5; }
+  fieldset { border: 1px solid #ffffff22; border-radius: 8px; margin: 0 0 10px; padding: 8px 10px 10px; }
+  legend { color: #c4b5fd; font-weight: 600; padding: 0 4px; }
+  .linha { display: flex; align-items: center; gap: 8px; margin: 5px 0; flex-wrap: wrap; }
+  .linha > .rot { width: 110px; color: #cfc6d6; }
+  input, select { background: #2a2030; color: #eee; border: 1px solid #ffffff33; border-radius: 5px; padding: 4px 6px; font: inherit; }
+  input[type=number] { width: 110px; }
+  input[type=checkbox] { width: 16px; height: 16px; }
+  .dica { color: #8f8199; font-size: 12px; margin-top: 2px; line-height: 1.4; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: #a99bb8; font-weight: 600; font-size: 12px; padding: 4px 6px; border-bottom: 1px solid #ffffff22; }
+  td { padding: 5px 6px; border-bottom: 1px solid #ffffff11; vertical-align: middle; }
+  td.num { white-space: nowrap; }
+  .nome { font-weight: 600; }
+  .peq { color: #a99bb8; font-size: 12px; }
+  .passo { display: flex; gap: 4px; }
+  .passo input { width: 70px; }
+  .passo select { min-width: 0; }
+  tr.off td { opacity: .55; }
+  .bloq { color: #fca5a5; }
+  #vazio { color: #8f8199; padding: 10px 4px; }
+  #log { background: #120c17; border: 1px solid #ffffff22; border-radius: 8px; padding: 6px 8px; height: 160px; overflow: auto; font: 12px Consolas, monospace; white-space: pre-wrap; color: #cfc6d6; }
+  .botoes { display: flex; align-items: center; margin: 10px 0; }
+  button { background: #1b8f3a; color: #fff; border: 0; border-radius: 6px; padding: 6px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: #22a847; }
+  #msg { margin-left: 10px; color: #cfc6d6; }
+</style>
+<script src="../i18n/core.js"></script>
+<script src="../i18n/areas/repricer.js"></script>
+<script src="../i18n/areas/common.js"></script>
+<script src="i18n.js"></script>
+<script src="money-mask.js"></script>
+</head>
+<body>
+  <h1 id="titulo" data-i18n="repricer.page.title">Market repricer</h1>
+  <div class="sub" data-i18n="repricer.sub">Every time the game allows a price change (30 min), the chosen listings go down a little.</div>
+
+  <div class="aviso" data-i18n-html="repricer.warn"><b>Warning:</b> the repricer changes real listings and spends in-game gold.</div>
+
+  <div id="status" class="status" data-i18n="repricer.loading">Loading…</div>
+
+  <fieldset>
+    <legend data-i18n="repricer.listings">My listings</legend>
+    <table id="tabela" hidden>
+      <thead>
+        <tr>
+          <th data-i18n="repricer.col.manage">Manage</th>
+          <th data-i18n="repricer.col.listing">Listing</th>
+          <th data-i18n="repricer.col.price">Price (per unit)</th>
+          <th data-i18n="repricer.col.target">Target price</th>
+          <th data-i18n="repricer.col.step">Step</th>
+          <th data-i18n="repricer.col.next">Next change</th>
+          <th data-i18n="repricer.col.stay">Stay left</th>
+        </tr>
+      </thead>
+      <tbody id="corpo"></tbody>
+    </table>
+    <div id="vazio" data-i18n="repricer.empty">No listings read yet.</div>
+    <div class="dica" data-i18n="repricer.holdNote">Once the price reaches the target, it alternates between the target and the target + 1.</div>
+  </fieldset>
+
+  <fieldset>
+    <legend data-i18n="repricer.opt">Options</legend>
+    <div class="linha"><label><input id="extend" type="checkbox"> <span data-i18n="repricer.extend">extend the stay by 1 day when less than 1 hour is left</span></label></div>
+    <div class="dica" id="extendNote"></div>
+    <div class="linha"><span class="rot" data-i18n="repricer.goldFloor">Minimum gold</span><input id="goldFloor" type="number" min="0" step="1000" data-money="coins"></div>
+    <div class="dica" data-i18n="repricer.goldFloorNote">The stay is not extended if gold would drop below this.</div>
+  </fieldset>
+
+  <div class="botoes"><button id="salvar" data-i18n="common.save">Save</button><span id="msg"></span></div>
+
+  <fieldset>
+    <legend data-i18n="repricer.logTitle">Repricer log</legend>
+    <div id="log"></div>
+  </fieldset>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n) => Math.round(Number(n) || 0).toLocaleString(lang);
+  const draft = new Map(); // listing id -> { on, target, kind, step } being edited in the window
+  const cells = new Map(); // listing id -> { price, next, stay }
+  let ready = false;
+  let rowsKey = '';
+  let lastCfg = null;
+
+  function clock(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
+    if (s >= 3600) return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  function el(tag, props = {}, ...kids) {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...kids);
+    return e;
+  }
+
+  // The draft of a listing: what is saved, or the defaults (target = current price, 1% step, not managed)
+  function draftOf(l, cfg) {
+    if (!draft.has(l.id)) {
+      const c = cfg.listings[l.id];
+      draft.set(l.id, c ? { ...c } : { on: false, target: l.price, kind: 'pct', step: 1 });
+    }
+    return draft.get(l.id);
+  }
+
+  function construir(s, cfg) {
+    const corpo = $('corpo');
+    corpo.textContent = '';
+    cells.clear();
+    for (const l of s.listings) {
+      const d = draftOf(l, cfg);
+      const tr = el('tr');
+      const on = el('input', { type: 'checkbox', checked: !!d.on });
+      on.onchange = () => { d.on = on.checked; tr.className = d.on ? '' : 'off'; };
+      const target = el('input', { type: 'number', min: 1, step: 1, value: d.target });
+      target.oninput = () => { d.target = Math.max(1, Math.trunc(Number(target.value) || 1)); };
+      const step = el('input', { type: 'number', min: 0.1, step: d.kind === 'pct' ? 0.1 : 1, value: d.step });
+      const kind = el('select');
+      for (const k of ['pct', 'abs']) kind.append(el('option', { value: k, textContent: t(`repricer.step.${k}`), selected: d.kind === k }));
+      step.oninput = () => { d.step = Number(step.value) || 1; };
+      kind.onchange = () => { d.kind = kind.value; step.step = d.kind === 'pct' ? 0.1 : 1; };
+      const nome = el('td', {}, el('div', { className: 'nome', textContent: (l.shiny ? '✨ ' : '') + l.name + (l.qty > 1 ? ` ×${l.qty}` : '') }),
+        el('div', { className: 'peq', textContent: l.level != null ? t('repricer.level', { n: fmt(l.level) }) : '' }));
+      const price = el('td', { className: 'num' });
+      const next = el('td', { className: 'num' });
+      const stay = el('td', { className: 'num' });
+      tr.className = d.on ? '' : 'off';
+      tr.append(el('td', {}, on), nome, price, el('td', {}, target), el('td', {}, el('div', { className: 'passo' }, step, kind)), next, stay);
+      corpo.append(tr);
+      MoneyMask.attach(target, { unit: l.coin === 'orb' ? 'gems' : 'coins' }); // after the row is in the DOM: the hint goes under the field
+      cells.set(l.id, { price, next, stay });
+    }
+  }
+
+  function pintar(s, cfg) {
+    const key = s.listings.map((l) => l.id).join(',');
+    if (key !== rowsKey) {
+      rowsKey = key;
+      construir(s, cfg);
+    }
+    $('tabela').hidden = !s.listings.length;
+    $('vazio').hidden = !!s.listings.length;
+    for (const l of s.listings) {
+      const c = cells.get(l.id);
+      if (!c) continue;
+      const d = draftOf(l, cfg);
+      c.price.textContent = `${fmt(l.price)} ${t(`repricer.coin.${l.coin}`)}`;
+      if (!d.on) c.next.textContent = t('repricer.next.off');
+      else if (l.blocked) { c.next.textContent = t(`repricer.block.${l.blocked}`); c.next.className = 'num bloq'; }
+      else {
+        c.next.className = 'num';
+        const to = fmt(l.next ?? l.price);
+        c.next.textContent = l.editIn > 0 ? t('repricer.next.wait', { time: clock(l.editIn), to }) : t('repricer.next.ready', { to });
+      }
+      c.stay.textContent = l.expiresIn != null ? clock(l.expiresIn) : '—';
+    }
+  }
+
+  function preencher(cfg) {
+    $('extend').checked = !!cfg.extend;
+    $('goldFloor').value = cfg.goldFloor;
+    $('goldFloor').dispatchEvent(new Event('input'));
+  }
+
+  function ler() {
+    const listings = {};
+    for (const [id, d] of draft) if (d.on) listings[id] = d;
+    // listings saved earlier but not in the current list (e.g. the game was not read yet) stay as they were
+    for (const [id, c] of Object.entries(lastCfg?.listings ?? {})) if (!draft.has(Number(id))) listings[id] = c;
+    return { extend: $('extend').checked, goldFloor: Math.max(0, Math.trunc(Number($('goldFloor').value) || 0)), listings };
+  }
+
+  function mostrar(d) {
+    const s = d.status;
+    $('titulo').textContent = t('repricer.h1', { name: d.label });
+    const st = $('status');
+    if (!s) {
+      st.className = 'status alerta';
+      st.textContent = t('repricer.status.noHook');
+    } else if (!s.connected) {
+      st.className = 'status alerta';
+      st.textContent = t('repricer.status.noGame');
+    } else {
+      st.className = 'status ok';
+      st.textContent = t('repricer.status.connected', {
+        as: s.nick ? t('repricer.status.as', { nick: s.nick }) : '',
+        gold: fmt(s.gold),
+        state: t(d.cfg.on ? 'repricer.status.on' : 'repricer.status.off'),
+      }) + (s.tfa ? t('repricer.status.tfa') : '');
+      $('extendNote').textContent = t('repricer.extendNote', { fee: fmt(s.market.taxaDiaria) });
+    }
+    if (s) pintar(s, d.cfg);
+    const log = $('log');
+    const hoje = new Date().toDateString();
+    const linhas = (d.history ?? []).map((h) => {
+      const dt = new Date(h.t);
+      return (dt.toDateString() === hoje ? '' : dt.toLocaleDateString(lang, { day: '2-digit', month: '2-digit' }) + ' ') + h.texto;
+    });
+    const perto = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+    log.textContent = linhas.length ? linhas.join('\n') : t('repricer.noLog');
+    if (perto) log.scrollTop = log.scrollHeight;
+  }
+
+  async function atualizar() {
+    const d = await window.rpc.get();
+    if (!d) {
+      $('status').textContent = t('repricer.noAccount');
+      return;
+    }
+    lastCfg = d.cfg;
+    if (!ready) {
+      preencher(d.cfg);
+      ready = true;
+    }
+    mostrar(d);
+  }
+
+  $('salvar').onclick = async () => {
+    $('msg').textContent = t('repricer.saving');
+    const r = await window.rpc.save(ler());
+    if (!r) {
+      $('msg').textContent = t('repricer.saveFail');
+      return;
+    }
+    lastCfg = r;
+    draft.clear(); // rebuilt from what the app saved (values are corrected there)
+    rowsKey = '';
+    preencher(r);
+    $('msg').textContent = t('repricer.saved');
+  };
+
+  atualizar();
+  setInterval(() => atualizar().catch(() => {}), 1000);
+</script>
+</body>
+</html>

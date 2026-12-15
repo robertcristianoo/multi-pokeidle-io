@@ -7,8 +7,8 @@ const path = require('path');
 const KEEP = 500;
 const clean = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').slice(0, 400);
 
-function createRestockLog(dir, { now = () => new Date() } = {}) {
-  const file = (id) => path.join(dir, `restock-log-${Number(id) || 0}.log`);
+function createRestockLog(dir, { now = () => new Date(), prefix = 'restock-log' } = {}) {
+  const file = (id) => path.join(dir, `${prefix}-${Number(id) || 0}.log`);
   const counts = new Map();
 
   const lines = (id) => {
