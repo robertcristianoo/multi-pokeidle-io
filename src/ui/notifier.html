@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title data-i18n="notifier.window">Phone notifications</title>
+<script src="../i18n/core.js"></script><script src="../i18n/areas/notifier.js"></script><script src="../i18n/areas/common.js"></script><script src="i18n.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.5 "Segoe UI", sans-serif; background: #161118; color: #e6e0ea; padding: 16px 22px 40px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  h2 { font-size: 12px; color: #8ab4ff; font-weight: 600; margin: 24px 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+  p { margin: 0 0 8px; }
+  .intro { color: #cfc6d6; }
+  .intro b, .how b, ol b { color: #fff; }
+  .muted { color: #a99bb8; font-size: 12px; }
+  .box { background: #1f1726; border: 1px solid #ffffff14; border-radius: 8px; padding: 10px 14px; }
+  .how { background: #1c2433; border-color: #8ab4ff44; }
+  .how summary { color: #8ab4ff; }
+  .how ol { margin: 8px 0 6px; padding-left: 20px; }
+  .how li { margin-bottom: 4px; }
+  .warn { color: #ffd479; font-size: 12px; margin-top: 6px; }
+  .row { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+  .row .txt b { display: block; }
+  .row .txt span { color: #a99bb8; font-size: 12px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details.svc { margin-bottom: 10px; padding: 0; }
+  details.svc > summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; list-style: none; }
+  details.svc > summary::-webkit-details-marker { display: none; }
+  details.svc > summary::before { content: "\25B8"; color: #a99bb8; }
+  details.svc[open] > summary::before { content: "\25BE"; }
+  .svc .name { font-size: 15px; }
+  .svc .about { color: #a99bb8; font-weight: 400; font-size: 12px; flex: 1; }
+  .badge { font-size: 11px; font-weight: 600; border-radius: 10px; padding: 1px 9px; background: #2a2030; color: #cfc6d6; white-space: nowrap; }
+  .badge.easy { background: #17391f; color: #6be28b; }
+  .badge.on { background: #1b8f3a; color: #fff; }
+  .body { padding: 2px 16px 16px; border-top: 1px solid #ffffff10; }
+  ol.steps { padding-left: 0; margin: 12px 0; list-style: none; counter-reset: s; }
+  ol.steps li { counter-increment: s; position: relative; padding-left: 32px; margin-bottom: 9px; min-height: 22px; }
+  ol.steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 22px; height: 22px; border-radius: 50%; background: #2f4d86; color: #fff; font-weight: 700; font-size: 12px; text-align: center; line-height: 22px; }
+  label.f { display: grid; gap: 4px; margin: 10px 0; color: #a99bb8; font-size: 12px; }
+  .inl { display: flex; gap: 8px; }
+  .inl input { flex: 1; }
+  input[type=text], input[type=password] { background: #2a2030; color: #e6e0ea; border: 1px solid #ffffff33; border-radius: 6px; padding: 6px 9px; font: 13px "Consolas", monospace; min-width: 0; width: 100%; }
+  input:focus { outline: 2px solid #8ab4ff; outline-offset: 0; }
+  button { border: 1px solid #ffffff22; background: #2a2030; color: #e6e0ea; border-radius: 6px; padding: 6px 14px; font: 600 13px "Segoe UI", sans-serif; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { background: #3a2f44; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: #2f4d86; border-color: #8ab4ff; color: #fff; }
+  button.link { background: none; border: 0; color: #ff8b8b; padding: 4px 0; font-weight: 400; text-decoration: underline; }
+  .actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid #ffffff10; }
+  .result { font-size: 12.5px; flex: 1 1 200px; }
+  .result.ok { color: #6be28b; }
+  .result.err { color: #ff8b8b; }
+  .sw { display: flex; align-items: center; gap: 7px; font-weight: 600; cursor: pointer; }
+  input[type=checkbox] { width: 17px; height: 17px; accent-color: #1b8f3a; cursor: pointer; margin: 0; }
+  .list label { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; border-bottom: 1px solid #ffffff0d; cursor: pointer; }
+  .list label:last-child { border-bottom: 0; }
+  .list label b { display: block; }
+  .list label span { color: #a99bb8; font-size: 12px; }
+  #saved { position: fixed; right: 18px; top: 12px; background: #1b8f3a; color: #fff; border-radius: 6px; padding: 3px 12px; font-size: 12px; opacity: 0; transition: opacity .3s; pointer-events: none; }
+  #saved.show { opacity: 1; }
+  .tip { color: #a99bb8; font-size: 12px; }
+  select { background: #2a2030; color: #e6e0ea; border: 1px solid #ffffff33; border-radius: 6px; padding: 4px 8px; font: inherit; margin-left: 4px; }
+  .digest { margin-top: 4px; color: #cfc6d6; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="saved" data-i18n="notifier.saved"></div>
+<h1 data-i18n="notifier.title"></h1>
+<p class="intro" data-i18n-html="notifier.intro"></p>
+
+<details class="box how" open>
+  <summary data-i18n="notifier.how.title"></summary>
+  <ol>
+    <li data-i18n-html="notifier.how.1"></li>
+    <li data-i18n-html="notifier.how.2"></li>
+    <li data-i18n-html="notifier.how.3"></li>
+    <li data-i18n-html="notifier.how.4"></li>
+  </ol>
+  <p class="muted" data-i18n="notifier.how.5"></p>
+  <p class="warn" data-i18n="notifier.how.warn"></p>
+</details>
+
+
+<div class="box row">
+  <div class="txt"><b data-i18n="notifier.master.name"></b><span data-i18n="notifier.master.desc"></span></div>
+  <label class="sw"><input type="checkbox" id="enabled"><span id="enabledLbl"></span></label>
+</div>
+
+<h2 data-i18n="notifier.services"></h2>
+
+<details class="box svc" id="svc-ntfy" open>
+  <summary><span class="name" data-i18n="notifier.ntfy.title"></span><span class="badge easy" data-i18n="notifier.level.easy"></span><span class="about" data-i18n="notifier.ntfy.about"></span><span class="badge" data-state="ntfy"></span></summary>
+  <div class="body">
+    <ol class="steps">
+      <li data-i18n-html="notifier.ntfy.s1"></li>
+      <li data-i18n-html="notifier.ntfy.s2"></li>
+      <li data-i18n-html="notifier.ntfy.s3"></li>
+      <li data-i18n-html="notifier.ntfy.s4"></li>
+    </ol>
+    <label class="f"><span data-i18n="notifier.ntfy.topic"></span>
+      <span class="inl"><input type="text" id="ntfy-topic" autocomplete="off" spellcheck="false"><button id="ntfy-copy" data-i18n="notifier.ntfy.copy"></button></span>
+    </label>
+    <button class="primary" id="ntfy-create" data-i18n="notifier.ntfy.create"></button>
+    <p class="warn" data-i18n="notifier.ntfy.warn"></p>
+    <details>
+      <summary class="tip" data-i18n="notifier.ntfy.adv"></summary>
+      <label class="f"><span data-i18n="notifier.ntfy.server"></span><input type="text" id="ntfy-server" autocomplete="off" spellcheck="false"></label>
+      <p class="tip" data-i18n="notifier.ntfy.serverHint"></p>
+    </details>
+    <div class="actions">
+      <label class="sw"><input type="checkbox" id="ntfy-on"><span data-i18n="notifier.use"></span></label>
+      <button data-test="ntfy" data-i18n="notifier.test"></button>
+      <span class="result" data-result="ntfy"></span>
+      <button class="link" data-reset="ntfy" data-i18n="notifier.remove"></button>
+    </div>
+  </div>
+</details>
+
+<details class="box svc" id="svc-telegram">
+  <summary><span class="name" data-i18n="notifier.telegram.title"></span><span class="badge" data-i18n="notifier.level.medium"></span><span class="about" data-i18n="notifier.telegram.about"></span><span class="badge" data-state="telegram"></span></summary>
+  <div class="body">
+    <ol class="steps">
+      <li data-i18n-html="notifier.telegram.s1"></li>
+      <li data-i18n-html="notifier.telegram.s2"></li>
+      <li data-i18n-html="notifier.telegram.s3"></li>
+      <li data-i18n-html="notifier.telegram.s4"></li>
+      <li data-i18n-html="notifier.telegram.s5"></li>
+    </ol>
+    <label class="f"><span data-i18n="notifier.telegram.token"></span><input type="password" id="telegram-token" autocomplete="off" spellcheck="false"></label>
+    <p class="tip" id="telegram-token-hint"></p>
+    <label class="f"><span data-i18n="notifier.telegram.chat"></span>
+      <span class="inl"><input type="text" id="telegram-chat" autocomplete="off" spellcheck="false"><button class="primary" id="telegram-detect" data-i18n="notifier.telegram.detect"></button></span>
+    </label>
+    <p class="warn" data-i18n="notifier.secret.warn"></p>
+    <div class="actions">
+      <label class="sw"><input type="checkbox" id="telegram-on"><span data-i18n="notifier.use"></span></label>
+      <button data-test="telegram" data-i18n="notifier.test"></button>
+      <span class="result" data-result="telegram"></span>
+      <button class="link" data-reset="telegram" data-i18n="notifier.remove"></button>
+    </div>
+  </div>
+</details>
+
+<details class="box svc" id="svc-discord">
+  <summary><span class="name" data-i18n="notifier.discord.title"></span><span class="badge" data-i18n="notifier.level.medium"></span><span class="about" data-i18n="notifier.discord.about"></span><span class="badge" data-state="discord"></span></summary>
+  <div class="body">
+    <ol class="steps">
+      <li data-i18n-html="notifier.discord.s1"></li>
+      <li data-i18n-html="notifier.discord.s2"></li>
+      <li data-i18n-html="notifier.discord.s3"></li>
+      <li data-i18n-html="notifier.discord.s4"></li>
+    </ol>
+    <label class="f"><span data-i18n="notifier.discord.webhook"></span><input type="password" id="discord-webhook" autocomplete="off" spellcheck="false"></label>
+    <p class="tip" id="discord-webhook-hint"></p>
+    <p class="warn" data-i18n="notifier.secret.warn"></p>
+    <div class="actions">
+      <label class="sw"><input type="checkbox" id="discord-on"><span data-i18n="notifier.use"></span></label>
+      <button data-test="discord" data-i18n="notifier.test"></button>
+      <span class="result" data-result="discord"></span>
+      <button class="link" data-reset="discord" data-i18n="notifier.remove"></button>
+    </div>
+  </div>
+</details>
+
+<h2 data-i18n="notifier.events.title"></h2>
+<div class="box list">
+  <p class="muted" data-i18n="notifier.events.desc"></p>
+  <div id="events"></div>
+</div>
+
+<h2 data-i18n="notifier.accounts.title"></h2>
+<div class="box list">
+  <p class="muted" data-i18n="notifier.accounts.desc"></p>
+  <div id="accounts"></div>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const PROVIDERS = ['ntfy', 'telegram', 'discord'];
+  let state = null;
+  let timer = null;
+
+  const flash = () => {
+    $('saved').classList.add('show');
+    clearTimeout(flash.t);
+    flash.t = setTimeout(() => $('saved').classList.remove('show'), 1500);
+  };
+  const say = (name, kind, key, params) => {
+    const el = document.querySelector(`[data-result="${name}"]`);
+    el.className = `result ${kind}`;
+    el.textContent = key ? t(key, params) : '';
+  };
+
+  // Secret fields are never filled in: they show "saved" as a hint, and an empty value keeps what is saved.
+  function secretHint(id, isSet) {
+    $(id).textContent = isSet ? t('notifier.secret.set') : '';
+  }
+
+  function ready(name) {
+    if (name === 'ntfy') return !!state.ntfy.topic;
+    if (name === 'telegram') return state.telegram.tokenSet && !!state.telegram.chatId;
+    return state.discord.webhookSet;
+  }
+
+  function render() {
+    const focus = document.activeElement?.id;
+    $('enabled').checked = state.enabled;
+    $('enabledLbl').textContent = t(state.enabled ? 'common.on' : 'common.off');
+    const set = (id, v) => { if (focus !== id) $(id).value = v; };
+    set('ntfy-topic', state.ntfy.topic);
+    set('ntfy-server', state.ntfy.server);
+    set('telegram-chat', state.telegram.chatId);
+    $('ntfy-on').checked = state.ntfy.on;
+    $('telegram-on').checked = state.telegram.on;
+    $('discord-on').checked = state.discord.on;
+    secretHint('telegram-token-hint', state.telegram.tokenSet);
+    secretHint('discord-webhook-hint', state.discord.webhookSet);
+    for (const name of PROVIDERS) {
+      const b = document.querySelector(`[data-state="${name}"]`);
+      const on = state[name].on;
+      b.className = `badge${on ? ' on' : ''}`;
+      b.textContent = on ? t('notifier.state.on') : ready(name) ? t('notifier.state.off') : t('notifier.state.incomplete');
+    }
+    renderEvents();
+    const acc = state.accounts.map((a) => row(`acc-${a.id}`, !state.mutedAccounts.includes(a.id), a.label || t('common.account', { id: a.id })));
+    $('accounts').replaceChildren(...(acc.length ? acc : [Object.assign(document.createElement('span'), { className: 'muted', textContent: t('notifier.accounts.none') })]));
+  }
+
+  function row(id, checked, name, desc) {
+    const l = document.createElement('label');
+    const i = document.createElement('input');
+    i.type = 'checkbox';
+    i.id = id;
+    i.checked = checked;
+    i.addEventListener('change', save);
+    const d = document.createElement('div');
+    const b = document.createElement('b');
+    b.textContent = name;
+    d.append(b);
+    if (desc) { const s = document.createElement('span'); s.textContent = desc; d.append(s); }
+    l.append(i, d);
+    return l;
+  }
+
+  // Built once, then only updated: rebuilding while the player types would take the cursor away.
+  let eventsBuilt = false;
+  function renderEvents() {
+    if (!eventsBuilt) {
+      $('events').replaceChildren(...state.eventTypes.flatMap((e) => {
+        const r = row(`ev-${e}`, state.events[e] !== false, t(`notifier.event.${e}.name`), t(`notifier.event.${e}.desc`));
+        const x = extra(e);
+        return x ? [r, x] : [r];
+      }));
+      eventsBuilt = true;
+    }
+    for (const e of state.eventTypes) $(`ev-${e}`).checked = state.events[e] !== false;
+    const put = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.value = String(v); };
+    put('digest', state.captureDigestMin);
+    put('ballsLowAt', state.ballsLowAt);
+    put('levelGoal', state.levelGoal || '');
+    put('energyLimit', state.energyLimit || '');
+    put('dailyHour', state.dailyHour);
+  }
+
+  // The small setting that belongs to an event (shown right under it), or null
+  function extra(e) {
+    const box = (label, control, hint) => {
+      const w = document.createElement('div');
+      w.className = 'digest';
+      w.style.paddingLeft = '27px'; // lines up under the event text
+      w.append(label, ' ', control);
+      if (hint) { const h = document.createElement('div'); h.className = 'tip'; h.textContent = hint; w.append(h); }
+      return w;
+    };
+    const num = (id, ph) => {
+      const i = document.createElement('input');
+      i.type = 'text';
+      i.id = id;
+      i.inputMode = 'decimal';
+      i.placeholder = ph || '';
+      i.style.cssText = 'width:110px;font-family:inherit';
+      i.addEventListener('change', save);
+      i.addEventListener('input', saveSoon);
+      return i;
+    };
+    const select = (id, values, text) => {
+      const s = document.createElement('select');
+      s.id = id;
+      for (const v of values) { const o = document.createElement('option'); o.value = v; o.textContent = text(v); s.append(o); }
+      s.addEventListener('change', save);
+      return s;
+    };
+    if (e === 'capture') return box(t('notifier.capture.every'), select('digest', state.digestOptions, (m) => t('notifier.capture.min', { n: m })));
+    if (e === 'supplies') return box(t('notifier.extra.balls'), num('ballsLowAt', '0'), t('notifier.extra.ballsHint'));
+    if (e === 'level') return box(t('notifier.extra.level'), num('levelGoal', '1000'), t('notifier.extra.levelHint'));
+    if (e === 'energy') return box(t('notifier.extra.energy'), num('energyLimit', '100'), t('notifier.extra.energyHint'));
+    if (e === 'daily') return box(t('notifier.extra.daily'), select('dailyHour', Array.from({ length: 24 }, (_, h) => h), (h) => t('notifier.extra.hour', { h })));
+    return null;
+  }
+
+  // Reads the whole form. Secrets go only when the player typed something.
+  function collect() {
+    return {
+      enabled: $('enabled').checked,
+      ntfy: { on: $('ntfy-on').checked, topic: $('ntfy-topic').value.trim(), server: $('ntfy-server').value.trim() },
+      telegram: { on: $('telegram-on').checked, token: $('telegram-token').value.trim(), chatId: $('telegram-chat').value.trim() },
+      discord: { on: $('discord-on').checked, webhook: $('discord-webhook').value.trim() },
+      events: Object.fromEntries(state.eventTypes.map((e) => [e, $(`ev-${e}`) ? $(`ev-${e}`).checked : state.events[e]])),
+      captureDigestMin: Number($('digest')?.value) || state.captureDigestMin,
+      ballsLowAt: $('ballsLowAt')?.value.trim() || '0',
+      levelGoal: $('levelGoal')?.value.trim() || '0',
+      energyLimit: $('energyLimit')?.value.trim() || '0',
+      dailyHour: $('dailyHour') ? Number($('dailyHour').value) : state.dailyHour,
+      mutedAccounts: state.accounts.filter((a) => $(`acc-${a.id}`) && !$(`acc-${a.id}`).checked).map((a) => a.id),
+    };
+  }
+
+  async function save() {
+    clearTimeout(timer);
+    const r = await notifier.set(collect());
+    if (!r) return null;
+    state = r.model;
+    // secrets that were accepted are cleared from the field (they are kept in the main process only)
+    if (!r.rejected.includes('telegram.token')) $('telegram-token').value = '';
+    if (!r.rejected.includes('discord.webhook')) $('discord-webhook').value = '';
+    render();
+    for (const key of r.rejected) {
+      const name = key.split('.')[0];
+      say(name, 'err', `notifier.rejected.${key}`);
+    }
+    flash();
+    return r;
+  }
+  const saveSoon = () => { clearTimeout(timer); timer = setTimeout(save, 700); };
+
+  for (const id of ['enabled', 'ntfy-on', 'telegram-on', 'discord-on']) $(id).addEventListener('change', save);
+  for (const id of ['ntfy-topic', 'ntfy-server', 'telegram-token', 'telegram-chat', 'discord-webhook']) {
+    $(id).addEventListener('change', save);
+    $(id).addEventListener('input', saveSoon);
+  }
+
+  $('ntfy-create').onclick = async () => {
+    const r = await notifier.topic();
+    state = r.model;
+    render();
+    flash();
+  };
+  $('ntfy-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText($('ntfy-topic').value); } catch { $('ntfy-topic').select(); document.execCommand('copy'); }
+    $('ntfy-copy').textContent = t('notifier.ntfy.copied');
+    setTimeout(() => { $('ntfy-copy').textContent = t('notifier.ntfy.copy'); }, 1500);
+  };
+  $('telegram-detect').onclick = async () => {
+    say('telegram', '', null);
+    await save();
+    const r = await notifier.detect();
+    if (r.ok) {
+      say('telegram', 'ok', 'notifier.telegram.found', { name: r.name ? ` (${r.name})` : '' });
+      state = await notifier.get();
+      render();
+    } else say('telegram', 'err', r.error === 'empty' ? 'notifier.telegram.empty' : `notifier.result.${r.error}`);
+  };
+  document.querySelectorAll('[data-test]').forEach((b) => {
+    b.onclick = async () => {
+      const name = b.dataset.test;
+      say(name, '', null);
+      const r0 = await save();
+      if (r0 && r0.rejected.some((k) => k.startsWith(name))) return; // the save already explained what is wrong
+      b.disabled = true;
+      const old = b.textContent;
+      b.textContent = t('notifier.testing');
+      const r = await notifier.test(name);
+      b.disabled = false;
+      b.textContent = old;
+      // it worked, so the player clearly wants this: turn the service and the master switch on for them
+      if (r.ok && (!$(`${name}-on`).checked || !$('enabled').checked)) {
+        $(`${name}-on`).checked = true;
+        $('enabled').checked = true;
+        await save();
+      }
+      say(name, r.ok ? 'ok' : 'err', `notifier.result.${r.ok ? 'ok' : r.error}`);
+    };
+  });
+  document.querySelectorAll('[data-reset]').forEach((b) => {
+    b.onclick = async () => {
+      const name = b.dataset.reset;
+      state = await notifier.reset(name);
+      $(`${name === 'discord' ? 'discord-webhook' : name === 'telegram' ? 'telegram-token' : 'ntfy-topic'}`).value = '';
+      render();
+      say(name, 'ok', 'notifier.removed');
+    };
+  });
+
+  notifier.get().then((s) => { state = s; render(); });
+</script>
+</body>
+</html>
