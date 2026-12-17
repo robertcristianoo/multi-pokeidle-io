@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title data-i18n="energy.window">Power usage</title>
+<script src="../i18n/core.js"></script><script src="../i18n/areas/energy.js"></script><script src="../i18n/areas/common.js"></script><script src="i18n.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px "Segoe UI", sans-serif; background: #161118; color: #e6e0ea; padding: 16px 20px 28px; }
+  h1 { font-size: 16px; margin: 0 0 10px; }
+  h2 { font-size: 12px; color: #8ab4ff; font-weight: 600; margin: 20px 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+  .notice { background: #231a2b; border: 1px solid #ffffff14; border-radius: 8px; padding: 9px 12px; color: #a99bb8; font-size: 12px; line-height: 1.45; }
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .card { background: #1f1726; border: 1px solid #ffffff14; border-radius: 8px; padding: 10px 12px; min-width: 0; }
+  .card .k { color: #a99bb8; font-size: 12px; }
+  .card .v { font-size: 20px; font-weight: 700; margin: 2px 0; }
+  .card .v small { font-size: 12px; font-weight: 600; color: #a99bb8; }
+  .card .s { color: #a99bb8; font-size: 11.5px; line-height: 1.4; }
+  .live { display: grid; grid-template-columns: 200px 1fr; gap: 16px; align-items: start; background: #1f1726; border: 1px solid #ffffff14; border-radius: 8px; padding: 12px; }
+  .live .big { font-size: 34px; font-weight: 700; line-height: 1.1; }
+  .live .big small { font-size: 15px; color: #a99bb8; font-weight: 600; }
+  .live .lbl { color: #a99bb8; font-size: 12px; margin-bottom: 4px; }
+  .live .app { margin-top: 10px; font-size: 12px; color: #cfc6d6; }
+  .live .app b { color: #fff; }
+  .live .hint { color: #7f7390; font-size: 11px; margin-top: 2px; line-height: 1.35; }
+  .parts { display: grid; gap: 5px; }
+  .part { display: grid; grid-template-columns: 210px 1fr 62px; gap: 8px; align-items: center; font-size: 12px; }
+  .part .bar { height: 8px; background: #2a2030; border-radius: 4px; overflow: hidden; }
+  .part .bar i { display: block; height: 100%; background: #8ab4ff; border-radius: 4px; }
+  .part .w { text-align: right; font-variant-numeric: tabular-nums; color: #e6e0ea; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  button { border: 1px solid #ffffff22; background: #2a2030; color: #cfc6d6; border-radius: 6px; padding: 4px 12px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  button:hover { background: #3a2f44; }
+  button.on { background: #2f4d86; border-color: #8ab4ff; color: #fff; }
+  button.save { background: #1b8f3a; border-color: #2fd160; color: #fff; }
+  table { width: 100%; border-collapse: collapse; }
+  th { color: #a99bb8; font-weight: 600; font-size: 12px; text-align: right; padding: 4px 8px; border-bottom: 1px solid #2a2030; }
+  td { padding: 5px 8px; border-bottom: 1px solid #2a2030; text-align: right; font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  td.bars { width: 34%; padding: 5px 8px; }
+  td.bars i { display: block; height: 8px; background: #8ab4ff; border-radius: 4px; min-width: 1px; }
+  .empty { color: #7f7390; padding: 14px 8px; }
+  .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+  label { display: grid; gap: 3px; color: #a99bb8; font-size: 12px; }
+  input, select { background: #2a2030; color: #e6e0ea; border: 1px solid #ffffff33; border-radius: 6px; padding: 5px 8px; font: inherit; min-width: 0; }
+  .help { color: #a99bb8; font-size: 12px; line-height: 1.45; margin: 0 0 10px; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: #8ab4ff; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .acts { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+  #saved { color: #2fd160; font-size: 12px; opacity: 0; transition: opacity .3s; }
+  #saved.show { opacity: 1; }
+</style>
+</head>
+<body>
+<h1 data-i18n="energy.title"></h1>
+<div class="notice" data-i18n="energy.notice"></div>
+
+<h2 data-i18n="energy.live.now"></h2>
+<div class="live">
+  <div>
+    <div class="big" id="wall">—</div>
+    <div class="app" id="app"></div>
+    <div class="hint" data-i18n="energy.live.appHint"></div>
+  </div>
+  <div class="parts" id="parts"></div>
+</div>
+
+<div class="cards" id="cards" style="margin-top:16px"></div>
+
+<h2 data-i18n="energy.history"></h2>
+<div class="tabs">
+  <button data-tab="daily" class="on" data-i18n="energy.tab.daily"></button>
+  <button data-tab="weekly" data-i18n="energy.tab.weekly"></button>
+  <button data-tab="monthly" data-i18n="energy.tab.monthly"></button>
+</div>
+<div id="history"></div>
+
+<h2 data-i18n="energy.tariff"></h2>
+<p class="help" data-i18n="energy.tariff.help"></p>
+<div class="form">
+  <label><span data-i18n="energy.tariff.month"></span><select id="priceMonth"></select></label>
+  <label><span data-i18n="energy.tariff.price"></span><input id="price" inputmode="decimal" autocomplete="off" placeholder="0,00000"></label>
+  <label><span data-i18n="energy.tariff.currency"></span><select id="currency"><option>BRL</option><option>USD</option><option>EUR</option></select></label>
+  <label><span data-i18n="energy.tariff.uf"></span><select id="uf"></select></label>
+  <label><span data-i18n="energy.tariff.utility"></span><input id="utility" maxlength="60" autocomplete="off" data-i18n-placeholder="energy.tariff.utilityPlaceholder"></label>
+</div>
+
+<details>
+  <summary data-i18n="energy.calib"></summary>
+  <p class="help" style="margin-top:8px" data-i18n="energy.calib.help"></p>
+  <div class="form">
+    <label><span data-i18n="energy.calib.cpuIdle"></span><input id="cpuIdleW" inputmode="decimal" autocomplete="off"></label>
+    <label><span data-i18n="energy.calib.cpuMax"></span><input id="cpuMaxW" inputmode="decimal" autocomplete="off"></label>
+    <label><span data-i18n="energy.calib.gpuFallback"></span><input id="gpuFallbackW" inputmode="decimal" autocomplete="off"></label>
+    <label><span data-i18n="energy.calib.base"></span><input id="baseW" inputmode="decimal" autocomplete="off"></label>
+    <label><span data-i18n="energy.calib.extra"></span><input id="extraW" inputmode="decimal" autocomplete="off"></label>
+    <label><span data-i18n="energy.calib.psu"></span><input id="psuEff" inputmode="decimal" autocomplete="off"></label>
+  </div>
+</details>
+
+<div class="acts"><button class="save" id="save" data-i18n="energy.save"></button><span id="saved" data-i18n="energy.saved"></span></div>
+
+<script>
+  const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
+  const FIELDS = ['price', 'priceMonth', 'currency', 'uf', 'utility', 'cpuIdleW', 'cpuMaxW', 'gpuFallbackW', 'baseW', 'extraW', 'psuEff'];
+  const $ = (id) => document.getElementById(id);
+  let tab = 'daily';
+  let state = null;
+  let editing = false; // while a field has focus (or unsaved text), refreshes do not overwrite the form
+
+  const nf = (n, d = 2) => n.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
+  const money = (n, cur) => n.toLocaleString(lang, { style: 'currency', currency: cur });
+  const cost = (n, s, priced) => (priced ? money(n, s.currency) : '—');
+  const monthName = (key) => new Date(`${key}-01T00:00:00`).toLocaleDateString(lang, { month: 'long', year: 'numeric' });
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+  const ufSel = $('uf');
+  ufSel.append(new Option(t('energy.tariff.ufNone'), ''), ...UFS.map((u) => new Option(u, u)));
+
+  // The price field belongs to the month picked in the selector: months already recorded plus the current one.
+  function fillMonths(m, keep) {
+    const sel = $('priceMonth');
+    const keys = new Set([m.currentMonth, ...m.totals.monthly.map((x) => x.key), ...Object.keys(m.settings.prices)]);
+    sel.textContent = '';
+    for (const k of [...keys].sort().reverse()) sel.append(new Option(monthName(k), k));
+    sel.value = keep && keys.has(keep) ? keep : m.currentMonth;
+  }
+  function fillPrice(m) {
+    const v = m.settings.prices[$('priceMonth').value];
+    $('price').value = v ? String(v).replace('.', lang === 'en' ? '.' : ',') : '';
+  }
+
+  function fillForm(m) {
+    const s = m.settings;
+    fillMonths(m, $('priceMonth').value);
+    fillPrice(m);
+    for (const f of FIELDS) {
+      if (f === 'price' || f === 'priceMonth') continue;
+      const v = s[f];
+      $(f).value = typeof v === 'number' ? String(v).replace('.', lang === 'en' ? '.' : ',') : v;
+    }
+  }
+
+  function renderLive(l) {
+    const parts = $('parts');
+    parts.textContent = '';
+    if (!l) { $('wall').textContent = '—'; parts.append(el('div', 'help', t('energy.live.waiting'))); return; }
+    $('wall').textContent = '';
+    $('wall').append(Math.round(l.wall).toString(), el('small', '', ' W'));
+    const psu = l.wall - l.extra - (l.cpu + l.gpu + l.base);
+    const rows = [
+      [t('energy.live.cpu', { pct: Math.round(l.util * 100) }), l.cpu],
+      [l.gpuMeasured ? t('energy.live.gpuMeasured') : t('energy.live.gpuFixed'), l.gpu],
+      [t('energy.live.base'), l.base],
+      [t('energy.live.psu'), psu],
+    ];
+    if (l.extra > 0) rows.push([t('energy.live.extra'), l.extra]);
+    for (const [label, w] of rows) {
+      const row = el('div', 'part');
+      const bar = el('div', 'bar');
+      const fill = el('i');
+      fill.style.width = `${Math.min(100, (w / Math.max(1, l.wall)) * 100)}%`;
+      bar.append(fill);
+      row.append(el('span', '', label), bar, el('span', 'w', `${Math.round(w)} W`));
+      parts.append(row);
+    }
+    const app = $('app');
+    app.textContent = '';
+    app.append(`${t('energy.live.app')}: `, el('b', '', `${nf(l.app, 1)} W`));
+  }
+
+  function card(title, p, s, extra) {
+    const c = el('div', 'card');
+    c.append(el('div', 'k', title));
+    const v = el('div', 'v');
+    v.append(nf(p.kwh, 2), el('small', '', ' kWh'));
+    c.append(v, el('div', 's', p.priced ? cost(p.cost, s, true) : t('energy.cost.unset')));
+    c.append(el('div', 's', extra));
+    return c;
+  }
+
+  function renderCards(totals, s) {
+    const box = $('cards');
+    box.textContent = '';
+    const sub = (p) => `${t('energy.period.hours', { h: nf(p.hours, 1) })} · ${t('energy.period.app', { kwh: nf(p.appKwh, 3) })}`;
+    box.append(card(t('energy.period.today'), totals.today, s, sub(totals.today)));
+    box.append(card(t('energy.period.week'), totals.week, s, sub(totals.week)));
+    box.append(card(t('energy.period.month'), totals.month, s, sub(totals.month)));
+    const pr = totals.projection;
+    const c = card(t('energy.period.projection'), pr ? { kwh: pr.kwh, cost: pr.cost, priced: pr.priced } : { kwh: 0, cost: 0, priced: false }, s, t('energy.period.projectionHint'));
+    box.append(c);
+  }
+
+  function label(key, kind) {
+    if (kind === 'weekly') return t('energy.week.of', { date: new Date(`${key}T00:00:00`).toLocaleDateString(lang) });
+    if (kind === 'monthly') return new Date(`${key}-01T00:00:00`).toLocaleDateString(lang, { month: 'long', year: 'numeric' });
+    return new Date(`${key}T00:00:00`).toLocaleDateString(lang, { weekday: 'short', day: '2-digit', month: '2-digit' });
+  }
+
+  function renderHistory(totals, s) {
+    const box = $('history');
+    box.textContent = '';
+    const rows = [...totals[tab]].reverse();
+    if (!rows.length) { box.append(el('div', 'empty', t('energy.history.empty'))); return; }
+    const max = Math.max(...rows.map((r) => r.kwh), 0.0001);
+    const table = el('table');
+    const head = el('tr');
+    for (const k of ['period', 'kwh', 'app', 'cost']) head.append(el('th', '', t(`energy.col.${k}`)));
+    head.insertBefore(el('th'), head.children[1]); // bar column
+    if (tab === 'monthly') head.append(el('th', '', t('energy.col.price')));
+    table.append(head);
+    for (const r of rows) {
+      const tr = el('tr');
+      const barCell = el('td', 'bars');
+      const bar = el('i');
+      bar.style.width = `${(r.kwh / max) * 100}%`;
+      barCell.append(bar);
+      tr.append(el('td', '', label(r.key, tab)), barCell, el('td', '', nf(r.kwh, 2)), el('td', '', nf(r.appKwh, 3)), el('td', '', cost(r.cost, s, r.priced)));
+      if (tab === 'monthly') tr.append(el('td', '', r.price > 0 ? money(r.price, s.currency) : '—'));
+      table.append(tr);
+    }
+    box.append(table);
+  }
+
+  function render(m) {
+    if (!m) return;
+    state = m;
+    renderLive(m.live);
+    renderCards(m.totals, m.settings);
+    renderHistory(m.totals, m.settings);
+    if (!editing) fillForm(m);
+  }
+
+  async function refresh() { render(await energy.get()); }
+
+  document.querySelectorAll('[data-tab]').forEach((b) => {
+    b.onclick = () => {
+      tab = b.dataset.tab;
+      document.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
+      if (state) renderHistory(state.totals, state.settings);
+    };
+  });
+  $('priceMonth').addEventListener('change', () => { if (state) { fillPrice(state); editing = true; } });
+  for (const f of FIELDS) {
+    $(f).addEventListener('focus', () => { editing = true; });
+    $(f).addEventListener('input', () => { editing = true; });
+  }
+  $('save').onclick = async () => {
+    const patch = {};
+    for (const f of FIELDS) patch[f] = $(f).value;
+    editing = false;
+    $('price').value; // sent as typed; the main process parses the comma
+    render(await energy.set(patch));
+    $('saved').classList.add('show');
+    setTimeout(() => $('saved').classList.remove('show'), 1800);
+  };
+
+  refresh();
+  setInterval(refresh, 3000);
+</script>
+</body>
+</html>

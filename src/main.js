@@ -14,6 +14,7 @@ const { createPower } = require('./power');
 const { createCaptureWatch } = require('./capture-watch');
 const { createSettings } = require('./settings');
 const { createCafe } = require('./cafe'); // "pague-me um café" (PIX)
+const { createEnergy } = require('./energy'); // power usage estimate and history
 const { createDiscord } = require('./discord'); // Discord de cada conta (login, convite e tag IDLE)
 const { createConvite } = require('./convite'); // convite do Discord do jogo + tag IDLE
 const { createChromeExt } = require('./chrome-ext');
@@ -215,6 +216,7 @@ let gamePatch = null; // marca a arte dos pokémon para o atalho da /hunt (src/g
 let license = null; // licença por máquina (src/license.js), lida antes de carregar os módulos
 let chromeExt = null; // extensões do Chromium por conta (src/chrome-ext.js)
 let cafeCtl = null; // janela do PIX (src/cafe.js)
+let energyCtl = null; // power usage monitor (src/energy.js)
 let discordCtl = null; // Discord por conta (src/discord.js)
 let conviteCtl = null; // janela de convite do Discord (src/convite.js)
 let settingsCtl = null; // modal de Configurações (src/settings.js)
@@ -747,6 +749,9 @@ function createWindow() {
   });
   capturePendentes.splice(0).forEach((l) => captureCtl.addListener(l));
   cafeCtl = createCafe({ mainWin });
+  energyCtl = createEnergy({ dataDir: app.getPath('userData') });
+  if (!process.env.PKMULTI_TEST) energyCtl.start(); // keeps counting while the window is minimized
+  app.on('before-quit', () => energyCtl?.stop());
   conviteCtl = createConvite({ mainWin });
   settingsCtl = createSettings({
     mainWin,
@@ -766,7 +771,7 @@ function createWindow() {
       ...extrasToggles,
     },
     extensions: { state: () => chromeExt.state(), set: (ext, acc, on) => chromeExt.setEnabled(ext, acc, on) },
-    open: { redeemConfig: () => livesCtl?.showConfig(), redeemLog: () => livesCtl?.showLog(), logs: () => toggleLogWindow() },
+    open: { redeemConfig: () => livesCtl?.showConfig(), redeemLog: () => livesCtl?.showLog(), logs: () => toggleLogWindow(), energy: () => energyCtl?.show() },
   });
   for (const id of loadOrder(loadAccountCount())) createSlot(id);
   const lastFocus = slots.findIndex((x) => x.id === loadConfig().focusedId); // volta ao quadrante que estava em foco
