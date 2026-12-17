@@ -113,4 +113,25 @@ async function enter(driver, message, { retryMs = DEFAULT_RETRY_MS, maxMs = DEFA
 // Cleans what the window sends: one line, trimmed, within the limit. Empty means invalid.
 const cleanMessage = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_MESSAGE);
 
-module.exports = { enter, cleanMessage, statusScript, followScript, focusScript, checkScript, CHANNEL_URLS, DEFAULT_RETRY_MS, DEFAULT_MAX_MS, MAX_MESSAGE };
+// What the window remembers between runs: the site used last and, per site, the last channel and keyword. Kick is the default site.
+const SITES = ['kick', 'twitch'];
+const DEFAULT_SITE = 'kick';
+
+function normalizeLast(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const sites = {};
+  for (const site of SITES) {
+    const s = r.sites && typeof r.sites === 'object' ? r.sites[site] : null;
+    const channel = String(s?.channel ?? '').trim().toLowerCase();
+    sites[site] = { channel: /^[a-z0-9_]{1,40}$/.test(channel) ? channel : '', message: cleanMessage(s?.message) };
+  }
+  return { site: SITES.includes(r.site) ? r.site : DEFAULT_SITE, sites };
+}
+
+// Records a run's site, channel and keyword on top of what was saved. Other sites keep their own last values.
+const remember = (last, { site, channel, message }) => {
+  const prev = normalizeLast(last);
+  return normalizeLast({ site, sites: { ...prev.sites, [site]: { channel, message } } });
+};
+
+module.exports = { enter, cleanMessage, normalizeLast, remember, DEFAULT_SITE, statusScript, followScript, focusScript, checkScript, CHANNEL_URLS, DEFAULT_RETRY_MS, DEFAULT_MAX_MS, MAX_MESSAGE };

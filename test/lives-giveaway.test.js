@@ -34,6 +34,16 @@ app.whenReady().then(async () => {
     check((await g.enter(fake({ load: false }), 'x', fast)).reason === 'load', 'giveaway: a page that does not open stops the account');
     check((await g.enter(fake({ following: false, follow: false }), 'x', fast)).reason === 'follow', 'giveaway: a failed follow stops the account');
     check(g.cleanMessage('  !join \n  now ') === '!join now' && g.cleanMessage('   ') === '', 'giveaway: the message is one trimmed line');
+
+    // what the window remembers: Kick is the default site; the last channel and keyword come back per site
+    const none = g.normalizeLast(null);
+    check(none.site === 'kick' && none.sites.kick.channel === '' && none.sites.twitch.message === '', 'giveaway: with no history the site is Kick and the fields are empty');
+    let last = g.remember(null, { site: 'twitch', channel: 'Biscoitao', message: ' !join  now ' });
+    check(last.site === 'twitch' && last.sites.twitch.channel === 'biscoitao' && last.sites.twitch.message === '!join now', 'giveaway: remembers the site, channel (lowercase) and keyword');
+    last = g.remember(last, { site: 'kick', channel: 'yetz', message: '!sorteio' });
+    check(last.site === 'kick' && last.sites.kick.channel === 'yetz' && last.sites.twitch.channel === 'biscoitao', 'giveaway: each site keeps its own last channel and keyword');
+    const bad = g.normalizeLast({ site: 'nope', sites: { kick: { channel: 'bad channel!', message: 5 } } });
+    check(bad.site === 'kick' && bad.sites.kick.channel === '', 'giveaway: invalid saved values fall back');
   } catch (err) {
     check(false, `unexpected error: ${err.stack || err}`);
   }
