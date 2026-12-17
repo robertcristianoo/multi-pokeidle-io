@@ -31,7 +31,7 @@
 <h1 data-i18n="lives.giveaway.title">Giveaway entry</h1>
 <p data-i18n="lives.giveaway.intro">Pick the streamer and the keyword.</p>
 <div class="row"><label for="site" data-i18n="lives.giveaway.site">Site</label>
-  <select id="site"><option value="twitch">Twitch</option><option value="kick">Kick</option></select></div>
+  <select id="site"><option value="kick">Kick</option><option value="twitch">Twitch</option></select></div>
 <div class="row"><label for="channel" data-i18n="lives.giveaway.channel">Streamer</label>
   <input type="text" id="channel" list="chlist" spellcheck="false" data-i18n-placeholder="lives.giveaway.channelPh"><datalist id="chlist"></datalist></div>
 <div class="row"><label for="message" data-i18n="lives.giveaway.message">Message</label>
@@ -44,7 +44,7 @@
 </table>
 <script>
   const $ = (id) => document.getElementById(id);
-  let info = { accounts: [], channels: { twitch: [], kick: [] } };
+  let info = { accounts: [], channels: { twitch: [], kick: [] }, last: null };
   const cells = new Map(); // account -> status cell
 
   function paintAccounts() {
@@ -69,8 +69,26 @@
   lg.onProgress(({ acc, step, extra }) => {
     setStatus(acc, t('lives.giveaway.step.' + step, { n: (extra && extra.attempt) || 1 }), step === 'waiting' ? 'wait' : '');
   });
-  lg.info().then((i) => { info = i; $('message').maxLength = i.maxMessage; paintAccounts(); });
-  $('site').onchange = paintAccounts;
+  // Channel and keyword used last on the chosen site come back filled in (the site itself defaults to Kick)
+  const last = {};
+  function fillLast(site) {
+    const l = last[site] || {};
+    $('channel').value = l.channel || '';
+    $('message').value = l.message || '';
+  }
+  lg.info().then((i) => {
+    info = i;
+    Object.assign(last, (i.last && i.last.sites) || {});
+    $('message').maxLength = i.maxMessage;
+    $('site').value = (i.last && i.last.site) || 'kick';
+    shownSite = $('site').value;
+    fillLast(shownSite);
+    paintAccounts();
+  });
+  // switching site keeps what was typed for the previous one and brings back the last values of the new one
+  let shownSite = 'kick';
+  const stash = () => { last[shownSite] = { channel: $('channel').value, message: $('message').value }; };
+  $('site').onchange = () => { stash(); shownSite = $('site').value; fillLast(shownSite); paintAccounts(); };
 
   $('start').onclick = async () => {
     const accounts = [...$('accs').querySelectorAll('input:checked')].map((x) => Number(x.value));

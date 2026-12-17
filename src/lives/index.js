@@ -1241,6 +1241,7 @@ function createLives({
     const accs = [...new Set((Array.isArray(req.accounts) ? req.accounts : []).map(Number))].filter((a) => accountIds().includes(a));
     if (!site || !channel || !message || !accs.length) return { error: 'invalid', rows: [] };
     if (giveawayBusy) return { error: 'busy', rows: [] };
+    saveGiveawayLast({ site, channel, message }); // remembered even when the run fails, so it can be retried
     giveawayBusy = true;
     try {
       const rows = await Promise.all(accs.map(async (acc, i) => {
@@ -1260,6 +1261,15 @@ function createLives({
     } finally {
       giveawayBusy = false;
     }
+  }
+
+  // Last site, channel and keyword used in the giveaway window (giveaway.json in the data folder)
+  const giveawayFile = path.join(userDataDir, 'giveaway.json');
+  function loadGiveawayLast() {
+    try { return giveaway.normalizeLast(JSON.parse(fs.readFileSync(giveawayFile, 'utf8'))); } catch { return giveaway.normalizeLast(null); }
+  }
+  function saveGiveawayLast(req) {
+    try { fs.writeFileSync(giveawayFile, JSON.stringify(giveaway.remember(loadGiveawayLast(), req))); } catch (err) { console.error('lives: could not save the giveaway history:', err); }
   }
 
   let giveawayWin = null;
@@ -1410,7 +1420,7 @@ function createLives({
     for (const acc of accountIds()) {
       accounts.push({ acc, label: tag(acc), twitch: !!(await readTwitchLogin(acc)).token, kick: !!(await readKickToken(acc)) });
     }
-    return { accounts, channels: { twitch: c.twitchChannels, kick: c.kickChannels }, maxMessage: giveaway.MAX_MESSAGE };
+    return { accounts, channels: { twitch: c.twitchChannels, kick: c.kickChannels }, maxMessage: giveaway.MAX_MESSAGE, last: loadGiveawayLast() };
   });
   ipcMain.handle('lives:giveaway-start', (e, req) => runGiveaway(req, (p) => { try { e.sender.send('lives:giveaway-progress', p); } catch {} }));
   ipcMain.handle('lives:official-channels', () => officialChannels());
