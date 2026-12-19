@@ -145,8 +145,14 @@ app.whenReady().then(async () => {
 
     // ---- daily report ----
     t = mk();
-    t.w.record(1, { captured: 40, shinyCaught: 1, shinyEscaped: 0 });
-    t.w.record(1, { captured: 2, shinyCaught: 0, shinyEscaped: 1 });
+    t.w.record(1, { captured: 40, shinyCaught: 1 });
+    t.w.record(1, { captured: 2, shinyCaught: 0 });
+    const wallet = (id, e) => t.w.onFrame(id, null, JSON.stringify({ t: 'estado', estado: e }));
+    wallet(1, { gold: 1000000 });
+    wallet(1, { gold: 1250500, orb: 40 });
+    wallet(1, { orb: 25 });
+    wallet(2, { gold: 500 });
+    wallet(2, { gold: 300 });
     t.w.record(2, { captured: 7 });
     await t.w.onTick({ id: 1 }, page('1.100'));
     t.set.clock(at(10, 40));
@@ -159,12 +165,30 @@ app.whenReady().then(async () => {
     t.w.tick();
     const rep = t.sent[0];
     check(t.sent.length === 1 && rep.type === 'daily' && rep.acc === undefined, 'at the hour: one daily report');
-    check(/Conta 1: 42 capturados · ✨ 1\+1 · Nv 1100 → 1103 \(\+3\)/.test(rep.text) && /Conta 2: 7 capturados/.test(rep.text) && /Energia hoje: 4\.3 kWh/.test(rep.text), `the report lists captures, shinies, levels and energy:\n${rep.text}`);
+    check(/Conta 1: 42 capturados · ✨ 1 · Nv 1100 → 1103 \(\+3\) · Coins \+250[.,]500 · Gemas -15/.test(rep.text) && /Conta 2: 7 capturados · Coins -200/.test(rep.text) && !/Conta 2:.*Gemas/.test(rep.text) && /Energia: 4\.3 kWh/.test(rep.text) && /Resumo do dia · 17\/12/.test(rep.title), `the report lists captures, shinies, levels and energy:\n${rep.text}`);
     t.w.tick();
     check(t.sent.length === 1, 'sent once a day');
     t.set.clock(at(0, 5, 18));
     t.w.tick();
-    check(t.sent.length === 1 && t.w._state().day.date === '2026-12-18' && Object.keys(t.w._state().day.accounts).length === 0, 'a new day starts with clean numbers');
+    check(t.sent.length === 1 && t.w._state().day.date === '2026-12-18' && t.w._state().day.accounts[1].captured === 0 && t.w._state().day.accounts[1].shinyCaught === 0 && t.w._state().day.accounts[1].levelStart === 1103, 'a new day starts with clean counters, from where the last one ended');
+    // a report at midnight describes the day that just ended, not the one that has only started
+    t = mk();
+    t.set.cfg({ dailyHour: 0 });
+    t.set.clock(at(15, 0));
+    t.w.record(1, { captured: 12, shinyCaught: 2 });
+    t.w.onFrame(1, null, JSON.stringify({ t: 'estado', estado: { gold: 1000 } }));
+    t.w.onFrame(1, null, JSON.stringify({ t: 'estado', estado: { gold: 4000 } }));
+    t.set.en({ month: '2026-12', monthCost: 5, priced: true, todayKwh: 2.5, todayCost: 1.5, currency: 'BRL' });
+    t.set.clock(at(23, 58));
+    t.w.tick();
+    check(t.sent.length === 0, 'the midnight report waits for midnight');
+    t.set.en({ month: '2026-12', monthCost: 6, priced: true, todayKwh: 0.1, todayCost: 0.05, currency: 'BRL' }); // the new day's electricity must not leak in
+    t.set.clock(at(0, 1, 18));
+    t.w.onFrame(1, null, JSON.stringify({ t: 'estado', estado: { gold: 4500 } }));
+    t.w.tick();
+    const mid = t.sent[0];
+    check(t.sent.length === 1 && /17\/12/.test(mid.title) && /Conta 1: 12 capturados · ✨ 2 · Coins \+3[.,]000/.test(mid.text) && /Energia: 2\.5 kWh/.test(mid.text), `00:00 sends the day that ended (17/12), with its own numbers:\n${mid.title}\n${mid.text}`);
+    check(t.w._state().day.accounts[1].coinsStart === 4000 && t.w._state().day.accounts[1].coinsNow === 4500, 'the new day starts from the closing balance of the last one');
     t = mk();
     t.set.cfg({ dailyHour: 10 });
     t.set.clock(at(13, 0));

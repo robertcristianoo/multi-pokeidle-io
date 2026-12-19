@@ -39,6 +39,9 @@
   ol.steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 22px; height: 22px; border-radius: 50%; background: #2f4d86; color: #fff; font-weight: 700; font-size: 12px; text-align: center; line-height: 22px; }
   label.f { display: grid; gap: 4px; margin: 10px 0; color: #a99bb8; font-size: 12px; }
   .inl { display: flex; gap: 8px; }
+  button.eye { padding: 6px 9px; display: inline-flex; align-items: center; }
+  button.eye .slash { display: none; }
+  button.eye[aria-pressed=true] .slash { display: inline; }
   .inl input { flex: 1; }
   input[type=text], input[type=password] { background: #2a2030; color: #e6e0ea; border: 1px solid #ffffff33; border-radius: 6px; padding: 6px 9px; font: 13px "Consolas", monospace; min-width: 0; width: 100%; }
   input:focus { outline: 2px solid #8ab4ff; outline-offset: 0; }
@@ -99,7 +102,7 @@
       <li data-i18n-html="notifier.ntfy.s4"></li>
     </ol>
     <label class="f"><span data-i18n="notifier.ntfy.topic"></span>
-      <span class="inl"><input type="text" id="ntfy-topic" autocomplete="off" spellcheck="false"><button id="ntfy-copy" data-i18n="notifier.ntfy.copy"></button></span>
+      <span class="inl"><input type="password" id="ntfy-topic" autocomplete="off" spellcheck="false"><button type="button" class="eye" id="ntfy-eye" data-i18n-title="notifier.ntfy.show" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg></button><button id="ntfy-copy" data-i18n="notifier.ntfy.copy"></button></span>
     </label>
     <button class="primary" id="ntfy-create" data-i18n="notifier.ntfy.create"></button>
     <p class="warn" data-i18n="notifier.ntfy.warn"></p>
@@ -291,11 +294,25 @@
       s.addEventListener('change', save);
       return s;
     };
-    if (e === 'capture') return box(t('notifier.capture.every'), select('digest', state.digestOptions, (m) => t('notifier.capture.min', { n: m })));
+    if (e === 'capture') {
+      // free field in minutes; the usual hourly values are offered as suggestions
+      const i = num('digest', '60');
+      i.style.width = '80px';
+      i.setAttribute('list', 'digest-options');
+      const list = document.createElement('datalist');
+      list.id = 'digest-options';
+      for (const m of state.digestOptions) { const o = document.createElement('option'); o.value = String(m); list.append(o); }
+      const unit = document.createElement('span');
+      unit.className = 'muted';
+      unit.textContent = ' ' + t('notifier.capture.min');
+      const wrap = document.createElement('span');
+      wrap.append(i, list, unit);
+      return box(t('notifier.capture.every'), wrap);
+    }
     if (e === 'supplies') return box(t('notifier.extra.balls'), num('ballsLowAt', '0'), t('notifier.extra.ballsHint'));
     if (e === 'level') return box(t('notifier.extra.level'), num('levelGoal', '1000'), t('notifier.extra.levelHint'));
     if (e === 'energy') return box(t('notifier.extra.energy'), num('energyLimit', '100'), t('notifier.extra.energyHint'));
-    if (e === 'daily') return box(t('notifier.extra.daily'), select('dailyHour', Array.from({ length: 24 }, (_, h) => h), (h) => t('notifier.extra.hour', { h })));
+    if (e === 'daily') return box(t('notifier.extra.daily'), select('dailyHour', Array.from({ length: 24 }, (_, h) => h), (h) => t('notifier.extra.hour', { h })), t('notifier.extra.dailyHint'));
     return null;
   }
 
@@ -334,7 +351,21 @@
   }
   const saveSoon = () => { clearTimeout(timer); timer = setTimeout(save, 700); };
 
-  for (const id of ['enabled', 'ntfy-on', 'telegram-on', 'discord-on']) $(id).addEventListener('change', save);
+  $('enabled').addEventListener('change', save);
+  // A service cannot be on while its steps are incomplete. Say so instead of silently unchecking the box.
+  for (const name of PROVIDERS) {
+    $(`${name}-on`).addEventListener('change', async () => {
+      const wanted = $(`${name}-on`).checked;
+      if (wanted && name === 'ntfy' && !$('ntfy-topic').value.trim() && !state.ntfy.topic) {
+        // the easiest service: create the private code for the player instead of making them hunt for the button
+        state = (await notifier.topic()).model;
+        render();
+        $('ntfy-on').checked = true;
+      }
+      const r = await save();
+      if (wanted && r && !r.model[name].on && !r.rejected.some((k) => k.startsWith(name))) say(name, 'err', 'notifier.needSteps');
+    });
+  }
   for (const id of ['ntfy-topic', 'ntfy-server', 'telegram-token', 'telegram-chat', 'discord-webhook']) {
     $(id).addEventListener('change', save);
     $(id).addEventListener('input', saveSoon);
@@ -346,8 +377,20 @@
     render();
     flash();
   };
+  // The code works as a password, so it stays hidden until the player asks to see it.
+  const hideTopic = () => {
+    $('ntfy-topic').type = 'password';
+    $('ntfy-eye').setAttribute('aria-pressed', 'false');
+    $('ntfy-eye').title = t('notifier.ntfy.show');
+  };
+  $('ntfy-eye').onclick = () => {
+    const show = $('ntfy-topic').type === 'password';
+    $('ntfy-topic').type = show ? 'text' : 'password';
+    $('ntfy-eye').setAttribute('aria-pressed', String(show));
+    $('ntfy-eye').title = t(show ? 'notifier.ntfy.hide' : 'notifier.ntfy.show');
+  };
   $('ntfy-copy').onclick = async () => {
-    try { await navigator.clipboard.writeText($('ntfy-topic').value); } catch { $('ntfy-topic').select(); document.execCommand('copy'); }
+    try { await navigator.clipboard.writeText($('ntfy-topic').value); } catch { const el = $('ntfy-topic'), was = el.type; el.type = 'text'; el.select(); document.execCommand('copy'); el.type = was; }
     $('ntfy-copy').textContent = t('notifier.ntfy.copied');
     setTimeout(() => { $('ntfy-copy').textContent = t('notifier.ntfy.copy'); }, 1500);
   };
@@ -388,6 +431,7 @@
       state = await notifier.reset(name);
       $(`${name === 'discord' ? 'discord-webhook' : name === 'telegram' ? 'telegram-token' : 'ntfy-topic'}`).value = '';
       render();
+      if (name === 'ntfy') hideTopic();
       say(name, 'ok', 'notifier.removed');
     };
   });

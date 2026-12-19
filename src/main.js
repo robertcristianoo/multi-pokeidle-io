@@ -854,7 +854,7 @@ function createWindow() {
   });
   updater = createUpdater({
     currentVersion: releaseVersion(),
-    onAvailable: (u) => notifyAs('update')({ kind: 'info', title: t('app.update.title', { version: u.latest }), text: t('app.update.text'), ms: 10000 }),
+    onAvailable: (u) => toastsCtl?.show({ kind: 'info', title: t('app.update.title', { version: u.latest }), text: t('app.update.text'), ms: 10000 }),
   });
   createHelpView();
   pointsCtl = createPoints({

@@ -13,13 +13,15 @@ const { t, loadPage, onChange } = require('./i18n');
 
 // Event types the app (or an add-on module) can emit. `sale` has no source yet (the game has no reliable "sold" message):
 // it is reserved for modules that call `emit()` through the host.
-const UI_EVENTS = ['shiny', 'capture', 'offline', 'supplies', 'level', 'energy', 'daily', 'stall', 'update'];
+const UI_EVENTS = ['shiny', 'capture', 'offline', 'supplies', 'level', 'energy', 'daily', 'stall'];
 const EVENT_TYPES = [...UI_EVENTS, 'sale'];
 // Off until the player opts in: captures are the noisy one (sent as a summary every N minutes); the level goal, the energy
 // limit and the daily report need a value or a choice from the player first.
 const OFF_BY_DEFAULT = ['capture', 'level', 'energy', 'daily'];
-const DIGEST_MINUTES = [10, 15, 30, 60, 120];
-const DEFAULT_DIGEST = 30;
+const DIGEST_SUGGESTED = [60, 120, 180, 360, 720, 1440]; // offered as suggestions; any value from DIGEST_MIN to a day is accepted
+const DIGEST_MIN = 10;
+const DIGEST_MAX = 1440;
+const DEFAULT_DIGEST = 60;
 const DEFAULT_DAILY_HOUR = 21;
 const PROVIDERS = ['ntfy', 'telegram', 'discord'];
 
@@ -90,7 +92,7 @@ function sanitizeConfig(raw) {
     telegram: { on: tg.on === true, token: TOKEN_RE.test(str(tg.token)) ? str(tg.token) : '', chatId: CHAT_RE.test(str(tg.chatId)) ? str(tg.chatId) : '' },
     discord: { on: dc.on === true, webhook: WEBHOOK_RE.test(str(dc.webhook)) ? str(dc.webhook) : '' },
     events,
-    captureDigestMin: DIGEST_MINUTES.includes(Number(r.captureDigestMin)) ? Number(r.captureDigestMin) : DEFAULT_DIGEST,
+    captureDigestMin: intIn(r.captureDigestMin, DIGEST_MIN, DIGEST_MAX, DEFAULT_DIGEST),
     levelGoal: intIn(r.levelGoal, 0, 10000000, 0),
     ballsLowAt: intIn(r.ballsLowAt, 0, 1000000, 0),
     energyLimit: moneyIn(r.energyLimit, 1000000),
@@ -301,7 +303,7 @@ function createNotifier({
       discord: { on: c.discord.on, webhookSet: !!c.discord.webhook },
       events: { ...c.events },
       captureDigestMin: c.captureDigestMin,
-      digestOptions: DIGEST_MINUTES,
+      digestOptions: DIGEST_SUGGESTED,
       levelGoal: c.levelGoal,
       ballsLowAt: c.ballsLowAt,
       energyLimit: c.energyLimit,
@@ -394,5 +396,5 @@ function createNotifier({
 module.exports = {
   createNotifier, sanitizeConfig, isReady, generateTopic, classifyStatus,
   buildNtfyRequest, buildTelegramRequest, buildDiscordRequest,
-  EVENT_TYPES, UI_EVENTS, PROVIDERS, DIGEST_MINUTES, TOPIC_RE, TOKEN_RE, CHAT_RE, WEBHOOK_RE,
+  EVENT_TYPES, UI_EVENTS, PROVIDERS, DIGEST_SUGGESTED, DIGEST_MIN, DIGEST_MAX, TOPIC_RE, TOKEN_RE, CHAT_RE, WEBHOOK_RE,
 };

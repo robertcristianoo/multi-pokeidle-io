@@ -5,8 +5,8 @@
 //   - `bola`      { ballId, slot, sucesso, chance, shiny }   one per throw; the shiny is rolled AT the throw
 //   - `capturado` { pokemon?: { id, nome, shiny }, nome?, shiny? }   the capture was confirmed
 //   - `fugiu`     { nome, level, shiny }                     the Pokémon escaped
-// A shiny is announced once per batch: "caught" when the batch has a `capturado`/successful `bola`, otherwise "escaped"
-// (a shiny that got away is still worth knowing).
+// A shiny is announced once per batch and ONLY when it was caught (a `capturado` or a successful `bola`): sightings and
+// shinies that escaped are not announced.
 // Captures are not sent one by one (a busy hunt catches many per minute): they are counted per account and sent as one
 // summary every N minutes, N chosen by the player. A summary is sent only when something was caught.
 const { t } = require('./i18n');
@@ -14,7 +14,7 @@ const { t } = require('./i18n');
 const flag = (e) => Boolean(e && (e.shiny === true || e.isShiny === true || e.lookShiny === true || e.pokemon?.shiny === true || e.pokemon?.isShiny === true));
 const nameOf = (e) => String(e?.pokemon?.nome ?? e?.nome ?? '').trim().slice(0, 60);
 
-// Pure: what one `batalha` message says. Returns { captured, shiny: null | { caught, name } }.
+// Pure: what one `batalha` message says. Returns { captured, shiny: null | { name } } (shiny only when caught).
 function readBattle(m) {
   const out = { captured: 0, shiny: null };
   if (!m || m.t !== 'batalha' || !Array.isArray(m.ev)) return out;
@@ -36,13 +36,13 @@ function readBattle(m) {
       name = nameOf(e) || name;
     }
   }
-  if (rolledShiny) out.shiny = { caught, name };
+  if (rolledShiny && caught) out.shiny = { name };
   return out;
 }
 
 // emit(ev): the notifier's emit; wants(type): true when a message of that type could go out right now (so the app does
 // no parsing at all while the player has these events off); digestMinutes(): the player's summary interval;
-// record(id, { captured, shinyCaught, shinyEscaped }): feeds the daily report (counts even when the live events are off).
+// record(id, { captured, shinyCaught }): feeds the daily report (counts even when the live events are off).
 function createGameEvents({ emit, wants = () => true, record = () => {}, digestMinutes = () => 30, label = (id) => `#${id}`, now = () => Date.now(), timers = true }) {
   const counts = new Map(); // account id -> captures since the last summary
   let since = now();
@@ -73,11 +73,11 @@ function createGameEvents({ emit, wants = () => true, record = () => {}, digestM
     let m;
     try { m = JSON.parse(data); } catch { return; }
     const r = readBattle(m);
-    if (wantDaily && (r.captured || r.shiny)) record(id, { captured: r.captured, shinyCaught: r.shiny?.caught ? 1 : 0, shinyEscaped: r.shiny && !r.shiny.caught ? 1 : 0 });
+    if (wantDaily && (r.captured || r.shiny)) record(id, { captured: r.captured, shinyCaught: r.shiny ? 1 : 0 });
     if (wantCapture && r.captured) counts.set(id, (counts.get(id) ?? 0) + r.captured);
     if (wantShiny && r.shiny) {
       const name = r.shiny.name || t('notifier.msg.pokemon');
-      emit({ type: 'shiny', acc: id, title: t(r.shiny.caught ? 'notifier.msg.shiny.caught' : 'notifier.msg.shiny.escaped', { name }), text: label(id) });
+      emit({ type: 'shiny', acc: id, title: t('notifier.msg.shiny.caught', { name }), text: label(id) });
     }
   }
 

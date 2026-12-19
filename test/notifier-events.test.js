@@ -12,11 +12,13 @@ app.whenReady().then(async () => {
     // ---- reading one message ----
     check(readBattle({ t: 'batalha', ev: [bola()] }).shiny === null && readBattle({ t: 'batalha', ev: [bola()] }).captured === 0, 'a normal throw: no shiny, no capture');
     let r = readBattle({ t: 'batalha', ev: [bola({ shiny: true }), { k: 'fugiu', nome: 'Heavy Piloswine', level: 150, shiny: true }] });
-    check(r.shiny && r.shiny.caught === false && r.shiny.name === 'Heavy Piloswine', 'a shiny that escaped (real frame shape)');
+    check(r.shiny === null, 'a shiny that escaped is not reported (real frame shape)');
+    r = readBattle({ t: 'batalha', ev: [bola({ shiny: true })] });
+    check(r.shiny === null, 'a shiny only seen at a throw (not caught) is not reported');
     r = readBattle({ t: 'batalha', ev: [bola({ shiny: true, sucesso: true }), { k: 'capturado', pokemon: { id: 9, nome: 'Charizard', shiny: true } }] });
-    check(r.shiny && r.shiny.caught === true && r.shiny.name === 'Charizard' && r.captured === 1, 'a shiny that was caught: one shiny, one capture');
+    check(r.shiny && r.shiny.name === 'Charizard' && r.captured === 1, 'a shiny that was caught: one shiny, one capture');
     r = readBattle({ t: 'batalha', ev: [{ k: 'capturado', nome: 'Pikachu', shiny: true }] });
-    check(r.shiny?.caught === true && r.shiny.name === 'Pikachu', 'the shiny flag on the capture itself also counts');
+    check(r.shiny?.name === 'Pikachu', 'the shiny flag on the capture itself also counts');
     r = readBattle({ t: 'batalha', ev: [{ k: 'capturado', nome: 'Pikachu' }, { k: 'capturado', nome: 'Eevee' }] });
     check(r.captured === 2 && r.shiny === null, 'two plain captures in one message');
     check(readBattle(null).captured === 0 && readBattle({ t: 'estado' }).shiny === null && readBattle({ t: 'batalha', ev: [null, 5, {}] }).captured === 0, 'garbage never throws');
@@ -31,10 +33,10 @@ app.whenReady().then(async () => {
     g.onFrame(2, null, frame(bola({ shiny: true, sucesso: true }), { k: 'capturado', pokemon: { nome: 'Charizard', shiny: true } }));
     check(sent.length === 1 && sent[0].type === 'shiny' && sent[0].acc === 2 && /Charizard/.test(sent[0].title) && /capturado/i.test(sent[0].title) && sent[0].text === 'Conta 2', 'a caught shiny: ONE message with the name and the account');
     g.onFrame(3, null, frame(bola({ shiny: true }), { k: 'fugiu', nome: 'Gengar', shiny: true }));
-    check(sent.length === 2 && /Gengar/.test(sent[1].title) && /fugiu/i.test(sent[1].title), 'a shiny that escaped says so');
-    g.onFrame(1, null, frame(bola({ shiny: true }), { k: 'fugiu', shiny: true }));
-    check(sent[2].title.includes('um Pokémon'), 'with no name it falls back to a generic word');
-    check(!g.onFrame(1, null, 'not json') && !g.onFrame(1, null, JSON.stringify({ t: 'estado' })) && sent.length === 3, 'other messages are ignored');
+    check(sent.length === 1, 'a shiny that escaped sends nothing');
+    g.onFrame(1, null, frame({ k: 'capturado', shiny: true }));
+    check(sent.length === 2 && sent[1].title.includes('um Pokémon'), 'with no name it falls back to a generic word');
+    check(!g.onFrame(1, null, 'not json') && !g.onFrame(1, null, JSON.stringify({ t: 'estado' })) && sent.length === 2, 'other messages are ignored');
 
     // ---- the capture summary ----
     g.flush(); // the shiny captures above were counted too (a caught shiny is a capture): start this part clean

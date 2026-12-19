@@ -40,10 +40,10 @@ app.whenReady().then(async () => {
     const d = N.sanitizeConfig(null);
     check(d.enabled === false && !d.ntfy.on && !d.telegram.on && !d.discord.on, 'default: everything off');
     check(d.ntfy.server === 'https://ntfy.sh' && d.events.stall === true && d.events.shiny === true, 'default server is ntfy.sh and the events start on');
-    check(d.events.capture === false && d.captureDigestMin === 30, 'the capture summary starts off, every 30 minutes (captures are the noisy event)');
+    check(d.events.capture === false && d.captureDigestMin === 60, 'the capture summary starts off, every hour (captures are the noisy event)');
     check(d.dailyHour === 21 && N.sanitizeConfig({ dailyHour: '' }).dailyHour === 21 && N.sanitizeConfig({ dailyHour: 0 }).dailyHour === 0 && N.sanitizeConfig({ dailyHour: 99 }).dailyHour === 23, 'daily report hour: 21h by default, 0 is a real choice, clamped to 0-23');
     check(d.levelGoal === 0 && N.sanitizeConfig({ levelGoal: '1.200' }).levelGoal === 1200 && N.sanitizeConfig({ levelGoal: '1,200' }).levelGoal === 1200 && N.sanitizeConfig({ levelGoal: '1200' }).levelGoal === 1200 && N.sanitizeConfig({ energyLimit: '49,90' }).energyLimit === 49.9 && N.sanitizeConfig({ ballsLowAt: -5 }).ballsLowAt === 0, 'goal, threshold and limit: numbers only, never negative, comma decimals accepted');
-    check(N.sanitizeConfig({ captureDigestMin: 15 }).captureDigestMin === 15 && N.sanitizeConfig({ captureDigestMin: 7 }).captureDigestMin === 30, 'the summary interval must be one of the offered values');
+    check(N.sanitizeConfig({ captureDigestMin: 90 }).captureDigestMin === 90 && N.sanitizeConfig({ captureDigestMin: 7 }).captureDigestMin === 10 && N.sanitizeConfig({ captureDigestMin: 'abc' }).captureDigestMin === 60, 'the summary interval is a free value in minutes, kept between 10 and a day');
     const bad = N.sanitizeConfig({ ntfy: { topic: 'a b!' }, telegram: { token: 'abc', chatId: 'x' }, discord: { webhook: 'https://evil.example/api/webhooks/1/2' } });
     check(bad.ntfy.topic === '' && bad.telegram.token === '' && bad.telegram.chatId === '' && bad.discord.webhook === '', 'malformed topic, token, chat and webhook are dropped');
     check(N.sanitizeConfig({ ntfy: { server: 'ftp://x' } }).ntfy.server === 'https://ntfy.sh', 'non-http server falls back to the default');
@@ -76,7 +76,7 @@ app.whenReady().then(async () => {
 
     net = fakeNet();
     n = make({ ...full(), events: { stall: false } }, net);
-    check((await n.emit({ type: 'stall', title: 'x' })).length === 0 && (await n.emit({ type: 'update', title: 'y' })).length === 3, 'a disabled event type is skipped, the others still go');
+    check((await n.emit({ type: 'stall', title: 'x' })).length === 0 && (await n.emit({ type: 'supplies', title: 'y' })).length === 3, 'a disabled event type is skipped, the others still go');
 
     net = fakeNet();
     n = make({ ...full(), mutedAccounts: [2] }, net);
@@ -133,15 +133,15 @@ app.whenReady().then(async () => {
     check(r.rejected.length === 0 && r.model.telegram.tokenSet && r.model.discord.webhookSet, 'saving valid data');
     check(!JSON.stringify(r.model).includes(TOKEN) && !JSON.stringify(r.model).includes('webhooks/'), 'the model for the window never carries a secret');
     check(store.peek().telegram.token.startsWith('enc:') && !JSON.stringify(store.peek()).includes(TOKEN) && !JSON.stringify(store.peek()).includes(HOOK), 'secrets are sealed in the stored config');
-    check(r.model.accounts.length === 2 && r.model.eventTypes.join() === 'shiny,capture,offline,supplies,level,energy,daily,stall,update', 'the model lists the accounts and the events that have a source');
+    check(r.model.accounts.length === 2 && r.model.eventTypes.join() === 'shiny,capture,offline,supplies,level,energy,daily,stall', 'the model lists the accounts and the events that have a source');
     r = n.update({ telegram: { token: '', chatId: '987654321' } });
     check(r.model.telegram.tokenSet && r.model.telegram.on, 'an empty secret keeps the saved one');
     r = n.update({ telegram: { token: 'not-a-token' }, ntfy: { topic: 'a b' } });
     check(r.rejected.includes('telegram.token') && r.rejected.includes('ntfy.topic') && r.model.telegram.tokenSet, 'a malformed value is rejected and reported, the saved one stays');
     r = n.update({ ntfy: { on: true } });
     check(r.model.ntfy.on === false, 'a service cannot be turned on while incomplete');
-    r = n.update({ ntfy: { topic: TOPIC }, mutedAccounts: [2], events: { update: false } });
-    check(r.model.ntfy.topic === TOPIC && r.model.mutedAccounts.join() === '2' && r.model.events.update === false, 'topic, muted accounts and events are saved');
+    r = n.update({ ntfy: { topic: TOPIC }, mutedAccounts: [2], events: { energy: false } });
+    check(r.model.ntfy.topic === TOPIC && r.model.mutedAccounts.join() === '2' && r.model.events.energy === false, 'topic, muted accounts and events are saved');
     r = n.update({ ntfy: { on: true } });
     check(r.model.ntfy.on === true, 'and then the service can be turned on');
     check(n.reset('telegram').telegram.tokenSet === false && n.model().discord.webhookSet, 'reset clears one service and leaves the others');
@@ -154,9 +154,15 @@ app.whenReady().then(async () => {
     check(n.wants('shiny') && !n.wants('capture') && n.wants('stall'), 'wants(): true only for events that are on');
     check(!make({ ...full(), enabled: false }, net).wants('shiny') && !make({ enabled: true, ntfy: { on: false, topic: TOPIC } }, net).wants('shiny'), 'wants(): false with the master switch off or no service ready');
     check((await n.emit({ type: 'capture', title: 'x' })).length === 0 && (await n.emit({ type: 'shiny', title: 'x' })).length === 3, 'each event is switched on and off on its own');
+    r = n.update({ captureDigestMin: 45, events: { capture: true } });
+    check(r.model.captureDigestMin === 45, 'any free value in minutes is accepted');
+    r = n.update({ captureDigestMin: 1 });
+    check(r.model.captureDigestMin === 10, 'a too small interval is raised to the minimum');
+    r = n.update({ captureDigestMin: 99999 });
+    check(r.model.captureDigestMin === 1440, 'and a huge one is capped at a day');
     r = n.update({ captureDigestMin: 60, events: { capture: true } });
-    check(r.model.captureDigestMin === 60 && n.digestMinutes() === 60 && r.model.events.capture === true && r.model.digestOptions.join() === '10,15,30,60,120', 'the summary interval and the capture switch are saved');
-    check(n.update({ captureDigestMin: 7 }).model.captureDigestMin === 30, 'an invalid interval falls back to the default');
+    check(r.model.captureDigestMin === 60 && n.digestMinutes() === 60 && r.model.events.capture === true && r.model.digestOptions.join() === '60,120,180,360,720,1440', 'the summary interval and the capture switch are saved');
+    check(n.update({ captureDigestMin: 'abc' }).model.captureDigestMin === 60, 'an invalid interval falls back to the default');
 
     // ---- Telegram chat detection ----
     net = fakeNet([200], { ok: true, result: [{ update_id: 1, message: { chat: { id: 111222333, first_name: 'Ash' } } }] });

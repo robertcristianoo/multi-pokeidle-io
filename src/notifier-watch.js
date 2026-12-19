@@ -31,6 +31,11 @@ function parseLevel(text) {
 }
 
 const dayOf = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// The day before `ms`, as a day key (built from the calendar, so a daylight-saving change cannot skip or repeat a day)
+const dayBefore = (ms) => { const d = new Date(ms); return dayOf(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1).getTime()); };
+// A report sent before this hour describes the day that just ended (a 00:00 report of a day that has only just begun is empty);
+// from this hour on it describes the current day.
+const PREVIOUS_DAY_BEFORE_H = 12;
 const isObj = (x) => !!x && typeof x === 'object';
 
 // Total of the balls an account holds, from the `balls` map of the state ({ "4": 12, "5": 3 }).
@@ -58,16 +63,38 @@ function createWatch({ emit, wants = () => true, settings = () => ({}), label = 
   // ---- the day's numbers (daily report) ----
   function today() {
     const key = dayOf(now());
-    if (!st.day || st.day.date !== key) { st.day = { date: key, accounts: {} }; touch(); }
+    if (!st.day || st.day.date !== key) {
+      const prev = st.day;
+      st.prev = prev ?? null; // kept so a report sent after midnight can still describe the day that ended
+      st.day = { date: key, accounts: {} };
+      // the new day starts from where the last one ended, so what changed overnight is not lost
+      for (const [id, a] of Object.entries(prev?.accounts ?? {})) {
+        st.day.accounts[id] = { captured: 0, shinyCaught: 0, levelStart: a.levelNow, levelNow: a.levelNow, coinsStart: a.coinsNow, coinsNow: a.coinsNow, gemsStart: a.gemsNow, gemsNow: a.gemsNow };
+      }
+      touch();
+    }
     return st.day;
   }
-  const acct = (id) => today().accounts[id] ?? (today().accounts[id] = { captured: 0, shinyCaught: 0, shinyEscaped: 0, levelStart: null, levelNow: null });
+  const acct = (id) => today().accounts[id] ?? (today().accounts[id] = { captured: 0, shinyCaught: 0, levelStart: null, levelNow: null, coinsStart: null, coinsNow: null, gemsStart: null, gemsNow: null });
   function record(id, r) {
     const a = acct(id);
     a.captured += r.captured || 0;
     a.shinyCaught += r.shinyCaught || 0;
-    a.shinyEscaped += r.shinyEscaped || 0;
     touch();
+  }
+
+  // The wallet comes in the game's state as `gold` (Coins, the field the restock and the repricer already read) and `orb`
+  // (Gems, the name the market uses for that currency). The day's difference is the balance now minus the first balance
+  // seen today; a field the game never sends simply leaves that line out of the report.
+  function wallet(id, e) {
+    const a = acct(id);
+    for (const [key, start, now_] of [['gold', 'coinsStart', 'coinsNow'], ['orb', 'gemsStart', 'gemsNow']]) {
+      if (!(key in e)) continue;
+      const v = Number(e[key]);
+      if (!Number.isFinite(v)) continue;
+      if (a[start] === null) a[start] = v;
+      if (a[now_] !== v) { a[now_] = v; touch(); }
+    }
   }
 
   // ---- offline ----
@@ -97,9 +124,11 @@ function createWatch({ emit, wants = () => true, settings = () => ({}), label = 
 
   // ---- balls (from the state the game sends; same rebuild rule as the capture watch) ----
   const balls = new Map(); // id -> { map, low }
-  function onState(id, m) {
+  function onState(id, m, { forBalls = true, forWallet = false } = {}) {
     const e = m.estado;
     if (!isObj(e)) return;
+    if (forWallet) wallet(id, e);
+    if (!forBalls) return;
     const b = balls.get(id) ?? balls.set(id, { map: null, low: false }).get(id);
     if (m.t === 'welcome' || e.cheio) b.map = null;
     if (!('balls' in e)) return;
@@ -153,9 +182,11 @@ function createWatch({ emit, wants = () => true, settings = () => ({}), label = 
 
   // ---- frames ----
   function onFrame(id, _wc, data) {
-    if (typeof data !== 'string' || data.charCodeAt(0) !== 123 || !data.includes('"balls"')) return;
-    if (!/^\{"t":"(welcome|estado)"/.test(data) || !wants('supplies')) return;
-    try { onState(id, JSON.parse(data)); } catch { /* not the shape expected */ }
+    if (typeof data !== 'string' || data.charCodeAt(0) !== 123 || !/^\{"t":"(welcome|estado)"/.test(data)) return;
+    const forBalls = data.includes('"balls"') && wants('supplies');
+    const forWallet = (data.includes('"gold"') || data.includes('"orb"')) && wants('daily');
+    if (!forBalls && !forWallet) return;
+    try { onState(id, JSON.parse(data), { forBalls, forWallet }); } catch { /* not the shape expected */ }
   }
 
   // ---- energy limit and the daily report (checked every minute) ----
@@ -173,16 +204,28 @@ function createWatch({ emit, wants = () => true, settings = () => ({}), label = 
     try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency || 'BRL' }).format(v); } catch { return v.toFixed(2); }
   }
 
-  function composeReport() {
+  const signed = (n) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${Math.abs(Math.round(n)).toLocaleString(t('notifier.locale'))}`;
+
+  // The electricity of the day is only known live, so it is copied into the day (and a finished day keeps its last value)
+  function snapEnergy() {
+    const e = energy();
+    if (!e || !Number.isFinite(e.todayKwh)) return;
     const day = today();
+    day.energy = { kwh: e.todayKwh, cost: e.priced ? e.todayCost : null, currency: e.currency };
+    touch();
+  }
+
+  function composeReport(day = today()) {
     const lines = Object.keys(day.accounts).map(Number).sort((a, b) => a - b).map((id) => {
       const a = day.accounts[id];
       const lv = a.levelStart !== null && a.levelNow !== null ? ` · ${t('notifier.msg.daily.level', { from: a.levelStart, to: a.levelNow, gain: a.levelNow - a.levelStart })}` : '';
-      const sh = a.shinyCaught || a.shinyEscaped ? ` · ✨ ${a.shinyCaught}${a.shinyEscaped ? `+${a.shinyEscaped}` : ''}` : '';
-      return `${label(id)}: ${t('notifier.msg.daily.captured', { n: a.captured })}${sh}${lv}`;
+      const sh = a.shinyCaught ? ` · ✨ ${a.shinyCaught}` : '';
+      const coins = a.coinsStart !== null && a.coinsNow !== null ? ` · ${t('notifier.msg.daily.coins', { diff: signed(a.coinsNow - a.coinsStart) })}` : '';
+      const gems = a.gemsStart !== null && a.gemsNow !== null ? ` · ${t('notifier.msg.daily.gems', { diff: signed(a.gemsNow - a.gemsStart) })}` : '';
+      return `${label(id)}: ${t('notifier.msg.daily.captured', { n: a.captured })}${sh}${lv}${coins}${gems}`;
     });
-    const e = energy();
-    if (e && Number.isFinite(e.todayKwh)) lines.push(t('notifier.msg.daily.energy', { kwh: e.todayKwh.toFixed(1), cost: e.priced ? ` · ${money(e.todayCost, e.currency)}` : '' }));
+    const e = day.energy;
+    if (e && Number.isFinite(e.kwh)) lines.push(t('notifier.msg.daily.energy', { kwh: e.kwh.toFixed(1), cost: e.cost !== null && e.cost !== undefined ? ` · ${money(e.cost, e.currency)}` : '' }));
     return lines.length ? lines.join('\n') : t('notifier.msg.daily.empty');
   }
 
@@ -195,11 +238,16 @@ function createWatch({ emit, wants = () => true, settings = () => ({}), label = 
     if (st.dailySent === key || late < 0 || late > REPORT_WINDOW_H) return;
     st.dailySent = key;
     touch();
-    emit({ type: 'daily', title: t('notifier.msg.daily.title'), text: composeReport() });
+    snapEnergy();
+    const previous = hour < PREVIOUS_DAY_BEFORE_H;
+    const day = previous ? (st.prev && st.prev.date === dayBefore(now()) ? st.prev : { date: dayBefore(now()), accounts: {} }) : today();
+    const [y, m, dd] = day.date.split('-').map(Number);
+    const when = new Date(y, m - 1, dd).toLocaleDateString(t('notifier.locale'), { day: '2-digit', month: '2-digit' });
+    emit({ type: 'daily', title: `${t('notifier.msg.daily.title')} · ${when}`, text: composeReport(day) });
   }
 
   function tick() {
-    try { today(); checkEnergy(); checkDaily(); } catch (err) { console.error('notifier: watch tick failed:', err?.message ?? err); }
+    try { today(); snapEnergy(); checkEnergy(); checkDaily(); } catch (err) { console.error('notifier: watch tick failed:', err?.message ?? err); }
     save();
   }
   if (timers) setInterval(tick, 60 * 1000).unref?.();
