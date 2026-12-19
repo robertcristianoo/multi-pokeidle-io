@@ -30,7 +30,27 @@ const MIME = {
   '.svg': 'image/svg+xml',
 };
 
-// Maps a request path to a file inside WEB_DIR, or null when it escapes the folder or is not a regular file.
+// Every file a folder holds, by the URL path it is served at ("/deck/app.js"). A request can only pick from this list: a URL is
+// never turned into a file path, so it cannot reach anything outside the folder.
+function indexFolder(dir) {
+  const files = new Map();
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { recursive: true, withFileTypes: true });
+  } catch {
+    return files;
+  }
+  for (const e of entries) {
+    if (!e.isFile()) continue;
+    const full = path.join(e.parentPath ?? e.path, e.name);
+    files.set('/' + path.relative(dir, full).split(path.sep).join('/'), full);
+  }
+  return files;
+}
+const INDEX_TTL_MS = 2000; // a path that is not in the list is looked for again in the folder, at most this often
+const indexes = new Map(); // folder -> { at, files }
+
+// Maps a request path to a file of the folder (WEB_DIR by default), or null when the folder has no such regular file.
 function resolveFile(urlPath, root = WEB_DIR) {
   let rel;
   try {
@@ -40,24 +60,25 @@ function resolveFile(urlPath, root = WEB_DIR) {
   }
   if (rel.includes('\0')) return null;
   if (rel.endsWith('/')) rel += 'index.html';
-  const file = path.resolve(root, '.' + rel);
-  if (file !== root && !file.startsWith(root + path.sep)) return null;
-  try {
-    return fs.statSync(file).isFile() ? file : null;
-  } catch {
-    return null;
+  let entry = indexes.get(root);
+  if (!entry || (!entry.files.has(rel) && Date.now() - entry.at > INDEX_TTL_MS)) {
+    entry = { at: Date.now(), files: indexFolder(root) };
+    indexes.set(root, entry);
   }
+  return entry.files.get(rel) ?? null;
 }
 
 // `overrides` maps a path to a function that returns the body (a Buffer) or null to fall back to the file on disk.
 // `shared` maps URL prefixes to folders and `sharedFiles` single paths to files, both read-only and JavaScript only.
 function createStaticServer(root = WEB_DIR, overrides = {}, { shared = {}, sharedFiles = {} } = {}) {
+  const overrideBodies = new Map(Object.entries(overrides));
+  const singleFiles = new Map(Object.entries(sharedFiles));
   const server = http.createServer((req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { Allow: 'GET, HEAD' }).end();
       return;
     }
-    const over = overrides[(req.url || '/').split('?')[0]]?.();
+    const over = overrideBodies.get((req.url || '/').split('?')[0])?.();
     if (over) {
       res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-cache' });
       res.end(req.method === 'HEAD' ? undefined : over);
@@ -65,7 +86,7 @@ function createStaticServer(root = WEB_DIR, overrides = {}, { shared = {}, share
     }
     const urlPath = (req.url || '/').split('?')[0];
     let file = null;
-    if (sharedFiles[urlPath]) file = sharedFiles[urlPath];
+    if (singleFiles.has(urlPath)) file = singleFiles.get(urlPath);
     else {
       const prefix = Object.keys(shared).find((p) => urlPath.startsWith(p));
       file = prefix ? resolveFile('/' + urlPath.slice(prefix.length), shared[prefix]) : resolveFile(req.url || '/', root);
