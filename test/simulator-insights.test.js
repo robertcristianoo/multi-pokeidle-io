@@ -77,6 +77,17 @@ app.whenReady().then(async () => {
     await run(`document.querySelector('#opp-list li').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
     check(await waitFor(() => run('!document.getElementById("weak-body").hidden'), 4000), 'with both teams the weaknesses appear');
     check(await run("!document.getElementById('step-result').inert && !document.getElementById('step-result').classList.contains('locked')"), 'once an opponent is chosen the result step opens');
+    // the stepper on top, the opponent strip and the precision cards of the new layout
+    check((await run("['st-1', 'st-2', 'st-3'].map((id) => document.getElementById(id).className).join()")) === 'st done,st done,st now', 'the stepper marks your team and the opponent as done and the result as next');
+    check((await run("document.querySelector('#st-1 em').textContent")).startsWith('Amy'), 'the first step shows the loaded team');
+    check(await run("document.querySelectorAll('#opp-team .pk').length > 0"), 'the chosen opponent has its team listed in its column');
+    const prec = await run("[...document.querySelectorAll('#precision button')].map((b) => b.querySelector('.pn').textContent + '|' + b.querySelector('.pm').textContent).join(';')");
+    check(/500/.test(prec) && /5\.?000/.test(prec) && /4\.4/.test(prec) && /3\.1/.test(prec) && /1\.4/.test(prec), `the precision cards state the fights and the margin of error (${prec})`);
+    // the tabs under the board switch the panes
+    await run("document.querySelector('#tabbar button[data-tab=weak]').click()");
+    check(await run("!document.getElementById('weak').hidden && document.getElementById('pane-res').hidden && document.getElementById('pane-pos').hidden && document.querySelector('#tabbar button.on').dataset.tab === 'weak'"), 'the Weaknesses tab shows only its pane');
+    await run("document.querySelector('#tabbar button[data-tab=res]').click()");
+    check(await run("document.getElementById('weak').hidden && !document.getElementById('pane-res').hidden"), 'the Result details tab brings its pane back');
     await run("document.getElementById('opp-search').click()");
     check(await run("!document.getElementById('opp-list').hidden && document.querySelectorAll('#opp-list li').length === 25"), 'after picking one, a click on the field opens the full list again');
     await run("document.getElementById('opp-search').dispatchEvent(new Event('blur'))");
@@ -122,6 +133,7 @@ app.whenReady().then(async () => {
     const head = (k) => PT[k].split('{')[0];
     check([head('sim.ui.pos.found'), PT['sim.ui.best.same'], PT['sim.ui.best.weak'], PT['sim.ui.best.zero']].some((m) => msg.startsWith(m)), `the search ends with its result message (${msg})`);
     check(msg.startsWith(head('sim.ui.pos.found')), `from the scattered squares the search finds alternatives (${msg})`);
+    check(await run("!document.getElementById('pane-pos').hidden && document.querySelector('#tabbar button.on').dataset.tab === 'pos'"), 'when the search ends the Best position tab opens by itself');
     check((await squares()) === scattered, 'nothing changed on the board by itself');
     // the alternatives: your current position first, each card with its statistics, the board changes only on "Use this"
     const cards = await run(`({ shown: !document.getElementById('positions').hidden, n: document.querySelectorAll('#pos-cards .poscard').length, first: document.querySelector('#pos-cards .poscard h4').textContent, nums: document.querySelector('#pos-cards .poscard .posnum').textContent, mini: document.querySelectorAll('#pos-cards .poscard .minitab').length, onBoard: document.querySelector('#pos-cards .poscard button').disabled, label: document.querySelector('#pos-cards .poscard .minitab').getAttribute('aria-label') })`);

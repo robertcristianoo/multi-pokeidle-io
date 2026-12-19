@@ -97,7 +97,9 @@
   function renderOpp() {
     $('#opp-bar').hidden = !S.opp;
     $('#opp-msg').textContent = '';
+    $('#opp-team').replaceChildren();
     if (!S.opp) return;
+    S.opp.entries.forEach((e) => $('#opp-team').append(pkCard(e)));
     const label = S.opp.posicao ? `${S.opp.nick} · ${t('sim.ui.rank', { pos: S.opp.posicao, pts: nf.format(S.opp.pontos) })}` : S.opp.nick;
     $('#opp-name').textContent = label;
     const tg = $('#opp-tag');
@@ -330,16 +332,74 @@
     const msg = card.querySelector('.lockmsg');
     card.classList.toggle('locked', !open);
     card.inert = !open; // no mouse, no keyboard, no focus while it is locked
-    msg.hidden = open;
-    msg.textContent = open ? '' : t(key);
+    if (msg) { msg.hidden = open; msg.textContent = open ? '' : t(key); }
   }
   function gate() {
     setGate('#step-opp', !!S.mine, 'sim.ui.lock.opp');
+    setGate('#step-board', !!S.mine, 'sim.ui.lock.opp');
     setGate('#step-result', ready(), 'sim.ui.lock.result');
+    setGate('#tabs', ready(), 'sim.ui.lock.result');
+    stepper();
+  }
+  // the stepper on top says what was chosen in each step; a click takes you to the field of that step
+  function stepper() {
+    const mine = !!S.mine;
+    const rdy = ready();
+    const shown = !$('#out').hidden && !!S.lastWin;
+    const set = (id, state, text) => {
+      const b = $(id);
+      b.className = 'st ' + state;
+      b.disabled = state === 'locked';
+      b.querySelector('em').textContent = text;
+    };
+    let oppText = t('sim.ui.step.todo');
+    if (S.mode === 'range') { if (oppTeams().length) oppText = t('sim.ui.step.range', { from: S.range.de, to: S.range.ate }); }
+    else if (S.opp) oppText = S.opp.posicao ? `${S.opp.nick} · #${S.opp.posicao}` : S.opp.nick;
+    set('#st-1', mine ? 'done' : 'now', mine ? `${S.mine.nick} · ${t('sim.ui.step.pk', { n: S.mine.entries.length })}` : t('sim.ui.step.todo'));
+    set('#st-2', !mine ? 'locked' : rdy ? 'done' : 'now', mine ? oppText : t('sim.ui.step.locked'));
+    set('#st-3', !rdy ? 'locked' : shown ? 'done' : 'now', shown ? t('sim.ui.step.chance', { pct: pctText(S.lastWin.p) }) : rdy ? t('sim.ui.step.ready') : t('sim.ui.step.locked'));
+  }
+
+  // what is shown for the last result: the big number (hero) and the details (tab)
+  function setOut(hidden) {
+    $('#out').hidden = hidden;
+    $('#out-detail').hidden = hidden;
+    $('#res-empty').hidden = !hidden;
+    stepper();
+  }
+  function setTab(name) {
+    for (const b of $('#tabbar').children) { const on = b.dataset.tab === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
+    $('#pane-res').hidden = name !== 'res';
+    $('#pane-pos').hidden = name !== 'pos';
+    $('#weak').hidden = name !== 'weak';
+  }
+
+  // precision cards: fights, margin of error (worst case, 95%) and the time it took the last time on this machine
+  const MARGIN = (n) => 196 * Math.sqrt(0.25 / n);
+  const speedKey = (mode) => 'sim.speed.' + mode;
+  function readSpeed(mode) { try { const v = Number(localStorage.getItem(speedKey(mode))); return v > 0 ? v : 0; } catch { return 0; } }
+  function saveSpeed(mode, startedAt, fights) {
+    const s = (performance.now() - startedAt) / 1000;
+    if (fights > 0 && s > 0) { try { localStorage.setItem(speedKey(mode), String(s / fights)); } catch { /* no storage */ } }
+    renderPrecision();
+  }
+  function renderPrecision() {
+    const range = S.mode === 'range';
+    const teams = range ? oppTeams().length : 0;
+    const perFight = readSpeed(range ? 'range' : 'one');
+    for (const b of $('#precision').children) {
+      const n = Number(b.dataset.n);
+      const fights = range ? (RANGE_FIGHTS[n] || 100) * Math.max(teams, 1) : n;
+      b.querySelector('.pn').textContent = range ? t('sim.ui.p.perTeam', { n: RANGE_FIGHTS[n] || 100 }) : t('sim.ui.p.fights', { n: nf.format(n) });
+      b.querySelector('.pm').textContent = range ? (teams ? t('sim.ui.p.total', { n: nf.format(fights) }) : '') : t('sim.ui.p.margin', { m: (Math.round(MARGIN(n) * 10) / 10).toFixed(1) });
+      b.querySelector('.pt').textContent = perFight ? t('sim.ui.p.time', { s: Math.max(1, Math.round(perFight * fights)) }) : '';
+    }
+    $('#prec-note').textContent = range ? t('sim.ui.p.rangeNote') : '';
   }
 
   function renderRange() {
     gate();
+    renderPrecision();
     const teams = S.mode === 'range' ? rangeTeams() : [];
     const msg = $('#r-count');
     if (S.mode !== 'range') { msg.textContent = ''; return; }
@@ -384,7 +444,7 @@
     renderPositions();
     $('#best-undo').hidden = true;
     $('#best-msg').textContent = '';
-    $('#out').hidden = true;
+    setOut(true);
     $('#range-out').hidden = true;
     $('#sim-msg').textContent = ready() ? '' : t('sim.ui.needTeams');
     renderWeak();
@@ -409,6 +469,7 @@
     const b = opp.entries.map((e, i) => U.toUnit(e, opp.casas[i]));
     S.running = true;
     const id = ++S.runId;
+    const startedAt = performance.now();
     $('#simulate').textContent = t('sim.ui.stop');
     $('#progress').hidden = false;
     $('#progress i').style.width = '0%';
@@ -420,7 +481,7 @@
       const m = ev.data || {};
       if (m.id !== id) return;
       if (m.t === 'progresso') $('#progress i').style.width = `${Math.round((100 * m.feitas) / m.total)}%`;
-      else if (m.t === 'fim') { stop(); showResult(m.resultados[0], mine, opp); }
+      else if (m.t === 'fim') { stop(); saveSpeed('one', startedAt, m.resultados[0].lutas); showResult(m.resultados[0], mine, opp); }
     };
     worker.postMessage({ t: 'simular', id, n: S.n, confrontos: [{ rotulo: 'duel', a, b }] });
   }
@@ -430,7 +491,7 @@
     S.lastWin = { mine, opp, p, casas: mine.casas.join() };
     const pct = Math.round(p * 1000) / 10;
     const margin = 196 * Math.sqrt((p * (1 - p)) / r.lutas);
-    $('#out').hidden = false;
+    setOut(false);
     $('#win-pct').textContent = pct.toFixed(1);
     const bar = $('#win-bar');
     bar.style.width = `${pct}%`;
@@ -462,7 +523,7 @@
 
   function paintGauge(p, marginPts, fights, seconds) {
     const pct = Math.round(p * 1000) / 10;
-    $('#out').hidden = false;
+    setOut(false);
     $('#win-pct').textContent = pct.toFixed(1);
     const bar = $('#win-bar');
     bar.style.width = `${pct}%`;
@@ -489,6 +550,7 @@
     const pool = [];
     S.pool = pool;
     S.running = true;
+    const startedAt = performance.now();
     $('#simulate').textContent = t('sim.ui.stop');
     $('#progress').hidden = false;
     $('#progress i').style.width = '0%';
@@ -510,7 +572,7 @@
           m.resultados.forEach((r, k) => { results[idxs[k]] = r; });
           if (--pending === 0) {
             stop();
-            if (S.mine === mine && oppKey() === key) showRange(results, teams, mine);
+            if (S.mine === mine && oppKey() === key) { saveSpeed('range', startedAt, results.reduce((s, r) => s + r.lutas, 0)); showRange(results, teams, mine); }
           }
         }
       };
@@ -823,6 +885,7 @@
         msg.textContent = t(v < 0.01 ? 'sim.ui.best.zero' : v < 0.2 ? 'sim.ui.best.weak' : 'sim.ui.best.same');
       } else msg.textContent = t('sim.ui.pos.found', { n: alts.length });
       renderPositions();
+      setTab('pos');
     } catch { failed(); }
   }
 
@@ -850,6 +913,7 @@
     const P = S.positions;
     const valid = !!P && P.mine === S.mine && P.key === oppKey();
     box.hidden = !valid;
+    $('#pos-empty').hidden = valid;
     $('#pos-cards').replaceChildren();
     if (!valid) return;
     const many = P.advs.length > 1;
@@ -909,7 +973,7 @@
     renderBoard();
     $('#best-undo').hidden = true;
     $('#best-msg').textContent = '';
-    $('#out').hidden = true;
+    setOut(true);
     renderPositions();
   }
 
@@ -1071,7 +1135,7 @@
       { sel: '#board', title: 'sim.ui.tut.3.title', body: 'sim.ui.tut.3.body' },
       { sel: '#simulate', title: 'sim.ui.tut.4.title', body: 'sim.ui.tut.4.body' },
       { sel: '#best', title: 'sim.ui.tut.5.title', body: 'sim.ui.tut.5.body' },
-      { sel: '#weak', title: 'sim.ui.tut.6.title', body: 'sim.ui.tut.6.body' },
+      { sel: '#tabs', title: 'sim.ui.tut.6.title', body: 'sim.ui.tut.6.body' },
     ]);
   }
 
@@ -1094,6 +1158,11 @@
     $('#opp-search').setAttribute('aria-label', t('sim.ui.opp'));
     $('#board').setAttribute('aria-label', t('sim.ui.board'));
     $('#precision').setAttribute('aria-label', t('sim.ui.precision'));
+    for (const [id, key] of [['#paste-btn', 'sim.paste.btn'], ['#rules-btn', 'sim.rules.btn'], ['#help', 'sim.ui.help']]) $(id).setAttribute('aria-label', t(key));
+    $('#st-1').addEventListener('click', () => $('#mine-nick').focus());
+    $('#st-2').addEventListener('click', () => { if (S.mode === 'one') $('#opp-search').focus(); else $('#r-from').focus(); });
+    $('#st-3').addEventListener('click', () => $('#simulate').focus());
+    $('#tabbar').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); });
     $('#mine-form').addEventListener('submit', (ev) => { ev.preventDefault(); loadMine($('#mine-nick').value); });
     const search = $('#opp-search');
     search.addEventListener('input', () => renderList(search.value));
@@ -1130,7 +1199,7 @@
     });
     $('#auto-mine').addEventListener('click', () => { if (S.mine) { autoPlace(S.mine); S.sel = null; renderBoard(); resetResult(); } });
     $('#auto-opp').addEventListener('click', () => { if (S.mode === 'one' && S.opp) { autoPlace(S.opp); S.sel = null; renderBoard(); resetResult(); } });
-    $('#simulate').addEventListener('click', simulate);
+    $('#simulate').addEventListener('click', () => { if (!S.running) setTab('res'); simulate(); });
     $('#precision').addEventListener('click', (ev) => {
       const b = ev.target.closest('button[data-n]');
       if (!b) return;
