@@ -4,8 +4,10 @@
 
 The PvP simulator (battle engine, board, species catalog, opponent data and interface) was written by **briaoAle** and is
 included with the author's knowledge and permission. Source: <https://github.com/briaoAle/tools>, taken from the commit
-that precedes `27ebfd2` ("Simulador sai do site"). It is kept as published, apart from removing the site navigation and the
-changelog and donation scripts of the original website. It is distributed under the MIT License:
+that precedes `27ebfd2` ("Simulador sai do site"), which is `6aa8ceb` of 17 December 2026. It is kept as published, apart from removing the site navigation and the
+changelog and donation scripts of the original website. A copy of the license below travels with the code, in
+`src/simulator/web/LICENSE-briaoAle.txt` (and `simulador/LICENSE-briaoAle.txt` on the published web page). It is distributed
+under the MIT License:
 
 ```
 MIT License

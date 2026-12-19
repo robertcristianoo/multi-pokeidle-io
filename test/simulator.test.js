@@ -38,7 +38,9 @@ app.whenReady().then(async () => {
     check(data.status === 200 && Array.isArray(JSON.parse(data.body).jogadores), 'the opponent data is served as JSON');
     check((await get(`${origin}/..%2fmain.js`)).status === 404, 'a traversal request over HTTP gets 404');
     check(!/novidades|apoio\.js|livepix/.test(page.body), 'the original site changelog and donation scripts are not loaded');
-    check(page.body.includes('sim.ui.credit') && require('../src/i18n/areas/simulator').en['sim.ui.credit'].includes('briaoAle'), 'the page carries the credit line that names the author');
+    check(page.body.includes('sim.ui.brand') && page.body.includes('brand.png'), 'the page footer carries the project brand');
+    const lic = await get(`${origin}/LICENSE-briaoAle.txt`);
+    check(lic.status === 200 && /MIT License/.test(lic.body) && /Copyright \(c\) 2026 briaoAle/.test(lic.body) && /included in all\s+copies/.test(lic.body), 'the MIT notice and text of the copied code are served with it');
     server.close();
 
     // the opponent teams: a saved tracker reading replaces the bundled snapshot, and a poor reading is not saved

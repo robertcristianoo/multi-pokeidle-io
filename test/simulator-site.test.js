@@ -42,6 +42,7 @@ app.whenReady().then(async () => {
   const refs = [...html.matchAll(/(?:src|href)="([^"#:]+)"/g)].map((m) => m[1]).filter((r) => !r.startsWith('http'));
   check(refs.length > 10 && refs.every((r) => fs.existsSync(path.join(sim, r))), `every file the page loads exists (${refs.length} references)`);
   check(html.indexOf('web-sim.js') < html.indexOf('src="app.js"'), 'the browser bridge loads before the page logic');
+  check(/MIT License/.test(fs.readFileSync(path.join(out, 'simulador', 'LICENSE-briaoAle.txt'), 'utf8')) && fs.existsSync(path.join(out, 'simulador', 'brand.png')), 'the published page carries the MIT notice of the copied code and the project brand');
   check(fs.existsSync(path.join(out, '.nojekyll')) && fs.readFileSync(path.join(out, 'index.html'), 'utf8').includes('simulador/'), 'the site root sends visitors to the simulator');
   check(result.data.source === 'bundled' && result.data.players >= 20, 'without fresh data the bundled snapshot is published');
 
