@@ -366,3 +366,6 @@ button.icon:hover { color: var(--text); }
 @keyframes nextPulse { 0% { box-shadow: 0 0 0 0 #53fc1877, 0 0 0 0 transparent; } 100% { box-shadow: 0 0 0 1px var(--green), 0 0 26px #53fc1829; } }
 @media (prefers-reduced-motion: reduce) { .card.next { animation: none; } }
 @media (max-width: 999px) { .herotop { grid-template-columns: minmax(0, 1fr); } }
+
+/* the "next step" badge sits above the card: the scrolling center column must leave room for it instead of clipping it */
+.center { padding-top: 12px; margin-top: -12px; }
