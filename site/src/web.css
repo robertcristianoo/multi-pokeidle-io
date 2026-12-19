@@ -1,0 +1,5 @@
+/* Web-only touches on top of deck.css: no game session in a browser, so the exact-reading and paste-a-fight controls go away. */
+#mine-read, #opp-read, #paste-btn { display: none !important; }
+.webnote { margin: 0 0 12px; padding: 8px 12px; border: 1px dashed var(--violet); border-radius: 8px; background: var(--violet-soft); color: #d8c2ff; font-size: 12.5px; line-height: 1.45; }
+.webnote a { color: var(--green); }
+#lang { background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
