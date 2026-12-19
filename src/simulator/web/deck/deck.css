@@ -186,6 +186,13 @@ textarea:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
 
 /* ---------- layout: a stepper on top, your team and the opponent on the sides, the result, the board and the tabs in the middle ---------- */
 .top { align-items: center; }
+/* the BETA badge next to the title: a violet pill with a small green "live" dot, because the tool is being tested with the community */
+.titlerow { display: flex; align-items: flex-start; gap: 10px; }
+.beta { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; padding: 3px 10px 3px 8px; border-radius: 999px; background: linear-gradient(135deg, var(--violet-deep), var(--violet)); box-shadow: 0 0 0 1px #a35cff99, 0 0 16px #a35cff55; color: #fff; font-size: 10.5px; font-weight: 800; letter-spacing: 1.6px; line-height: 1.2; text-transform: uppercase; cursor: help; user-select: none; }
+.beta::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); animation: betapulse 2.4s ease-in-out infinite; }
+.beta:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+@keyframes betapulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .beta::before { animation: none; } }
 .stepper { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .stepper li { margin: 0; }
 .stepper .arrow { color: #55555f; font-size: 18px; }

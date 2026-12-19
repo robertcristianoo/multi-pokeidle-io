@@ -252,7 +252,9 @@
     'sim.ui.brandNote': 'Unofficial fan project, not affiliated with PokeIdle.io.',
     'sim.ui.empty': 'No Pokémon yet',
     'sim.ui.simError': 'The simulation failed. Try again.',
-    'sim.win.title': 'PvP simulator',
+    'sim.win.title': 'PvP simulator BETA',
+    'sim.ui.beta': 'BETA',
+    'sim.ui.beta.tip': 'Beta version: we are testing it with the community. Send us your feedback so we can improve it.',
     'sim.log.profile': '[simulator] read the PvP team of {nick} ({n} Pokémon)',
   },
   'pt-BR': {
@@ -503,7 +505,9 @@
     'sim.ui.brandNote': 'Projeto de fã não oficial, sem vínculo com o PokeIdle.io.',
     'sim.ui.empty': 'Nenhum Pokémon ainda',
     'sim.ui.simError': 'A simulação falhou. Tente de novo.',
-    'sim.win.title': 'Simulador de PvP',
+    'sim.win.title': 'Simulador de PvP BETA',
+    'sim.ui.beta': 'BETA',
+    'sim.ui.beta.tip': 'Versão beta: estamos testando com a comunidade. Mande seu feedback para melhorarmos.',
     'sim.log.profile': '[simulador] equipe de PvP de {nick} lida ({n} Pokémon)',
   },
   es: {
@@ -754,7 +758,9 @@
     'sim.ui.brandNote': 'Proyecto de fans no oficial, sin vínculo con PokeIdle.io.',
     'sim.ui.empty': 'Aún no hay Pokémon',
     'sim.ui.simError': 'La simulación falló. Inténtalo de nuevo.',
-    'sim.win.title': 'Simulador de PvP',
+    'sim.win.title': 'Simulador de PvP BETA',
+    'sim.ui.beta': 'BETA',
+    'sim.ui.beta.tip': 'Versión beta: la estamos probando con la comunidad. Envíanos tus comentarios para que la mejoremos.',
     'sim.log.profile': '[simulador] equipo de PvP de {nick} leído ({n} Pokémon)',
   },
 });

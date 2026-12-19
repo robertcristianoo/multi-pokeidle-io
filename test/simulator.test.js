@@ -106,11 +106,12 @@ app.whenReady().then(async () => {
     sim = createSimulator({ opponents: { stale: () => false, body: () => null, refresh: async () => false } });
     await sim.show();
     const win = sim.win();
-    check(!!win && !win.isDestroyed() && win.getTitle() === 'Simulador de PvP', 'the window opens with the localized title');
+    check(!!win && !win.isDestroyed() && win.getTitle() === 'Simulador de PvP BETA', 'the window opens with the localized title, marked as beta');
     const errors = [];
     win.webContents.on('console-message', (e) => { if ((e.level ?? e) === 'error' || e.level === 3) errors.push(e.message); });
     check(await waitFor(() => win.webContents.executeJavaScript('!!document.getElementById("simulate") && document.querySelectorAll("#board .cell").length === 80'), 8000), 'the new simulator interface is drawn with its 8 x 10 board');
     check(await win.webContents.executeJavaScript('document.querySelector("h1").textContent') === 'Simulador de PvP' && (await win.webContents.executeJavaScript('document.querySelector("#simulate").textContent')) === 'Simular', 'the page texts follow the app language');
+    check(await win.webContents.executeJavaScript('(() => { const b = document.querySelector(".titlerow .beta"); return !!b && b.textContent === "BETA" && b.title.length > 20 && b.previousElementSibling.tagName === "H1"; })()'), 'the BETA badge sits next to the title and explains itself');
     check(await waitFor(() => win.webContents.executeJavaScript('window.SimUnits && typeof window.sim.lookup === "function"'), 4000), 'the page has the engine units and the preload bridge');
     check(await waitFor(() => win.webContents.executeJavaScript('Array.isArray(window.PI_ESPECIES) && window.PI_ESPECIES.length > 500'), 8000), 'the species catalog scripts ran');
     check(await waitFor(() => win.webContents.executeJavaScript('document.querySelectorAll("#opp-list li").length === 0 && !!document.getElementById("opp-search")'), 4000), 'the opponent search starts closed');
