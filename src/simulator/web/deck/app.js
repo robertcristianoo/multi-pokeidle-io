@@ -923,11 +923,11 @@
       b.ws.forEach((w) => w.terminate());
       searchUi(false);
       if (S.mine !== mine || oppKey() !== opp) return;
-      S.positions = { mine, key: opp, lutas: N, advs: teams.map((x) => ({ nick: x.nick, posicao: x.posicao })), pos: [rows[0], ...alts] };
+      S.positions = { mine, key: opp, lutas: N, advs: teams.map((x) => ({ nick: x.nick, posicao: x.posicao })), pos: [rows[0], ...alts], hopeless: !alts.length && rows[0].media < 0.01 };
       if (!alts.length) {
         // with almost no wins the problem is the team, not the position
         const v = rows[0].media;
-        msg.textContent = t(v < 0.01 ? 'sim.ui.best.zero' : v < 0.2 ? 'sim.ui.best.weak' : 'sim.ui.best.same');
+        msg.textContent = v < 0.01 ? '' : t(v < 0.2 ? 'sim.ui.best.weak' : 'sim.ui.best.same'); // with no chance at all the tab says it
       } else msg.textContent = t('sim.ui.pos.found', { n: alts.length });
       renderPositions();
       setTab('pos');
@@ -957,10 +957,12 @@
     const box = $('#positions');
     const P = S.positions;
     const valid = !!P && P.mine === S.mine && P.key === oppKey();
-    box.hidden = !valid;
+    const hopeless = valid && !!P.hopeless;
+    box.hidden = !valid || hopeless;
+    $('#pos-hopeless').hidden = !hopeless;
     $('#pos-empty').hidden = valid;
     $('#pos-cards').replaceChildren();
-    if (!valid) return;
+    if (!valid || hopeless) return;
     const many = P.advs.length > 1;
     const onBoard = joinSquares(S.mine.casas);
     const keys = many ? ['media', 'vence', 'pior'] : ['media'];
@@ -1223,7 +1225,7 @@
       const posOk = !!P && P.mine === S.mine && P.key === oppKey();
       sessionStorage.setItem(SESSION_KEY, JSON.stringify({
         v: 1, mine: S.mine, opp: S.opp, mode: S.mode, range: S.range, n: S.n, tab: currentTab(), nick: $('#mine-nick').value,
-        lastRun: S.lastRun, positions: posOk ? { lutas: P.lutas, advs: P.advs, pos: P.pos } : null,
+        lastRun: S.lastRun, positions: posOk ? { lutas: P.lutas, advs: P.advs, pos: P.pos, hopeless: !!P.hopeless } : null,
         undo: S.undo && S.undo.mine === S.mine ? { casas: S.undo.casas } : null,
       }));
     } catch { /* storage off or full: the page just starts clean */ }
@@ -1258,7 +1260,7 @@
       else if (run && run.kind === 'range' && S.mode === 'range' && Array.isArray(run.results) && Array.isArray(run.teams) && run.results.length === run.teams.length) showRange(run.results, run.teams, S.mine);
       const p = snap.positions;
       if (p && Array.isArray(p.pos) && p.pos.length && Array.isArray(p.advs)) {
-        S.positions = { mine: S.mine, key: oppKey(), lutas: p.lutas, advs: p.advs, pos: p.pos };
+        S.positions = { mine: S.mine, key: oppKey(), lutas: p.lutas, advs: p.advs, pos: p.pos, hopeless: !!p.hopeless };
         renderPositions();
       }
       if (snap.undo && Array.isArray(snap.undo.casas)) { S.undo = { mine: S.mine, casas: snap.undo.casas }; $('#best-undo').hidden = false; }
@@ -1276,6 +1278,7 @@
     $('#r-from').addEventListener('change', () => readRange('from'));
     $('#r-to').addEventListener('change', () => readRange('to'));
     $('#best-undo').addEventListener('click', undoBest);
+    $('#pos-to-weak').addEventListener('click', () => setTab('weak'));
     $('#help').addEventListener('click', startTutorial);
     $('#rules-btn').addEventListener('click', () => { renderRules(); openDialog('#rules'); });
     $('#rules-close').addEventListener('click', () => $('#rules').close());

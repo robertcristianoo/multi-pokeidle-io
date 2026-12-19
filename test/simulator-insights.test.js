@@ -147,7 +147,7 @@ app.whenReady().then(async () => {
     check(await waitFor(async () => (await run('document.getElementById("best").textContent')) === PT['sim.ui.best'], 120000), 'the search finishes');
     const msg = await run('document.getElementById("best-msg").textContent');
     const head = (k) => PT[k].split('{')[0];
-    check([head('sim.ui.pos.found'), PT['sim.ui.best.same'], PT['sim.ui.best.weak'], PT['sim.ui.best.zero']].some((m) => msg.startsWith(m)), `the search ends with its result message (${msg})`);
+    check(msg === '' || [head('sim.ui.pos.found'), PT['sim.ui.best.same'], PT['sim.ui.best.weak']].some((m) => msg.startsWith(m)), `the search ends with its result message (${msg})`);
     check(msg.startsWith(head('sim.ui.pos.found')), `from the scattered squares the search finds alternatives (${msg})`);
     check(await run("!document.getElementById('pane-pos').hidden && document.querySelector('#tabbar button.on').dataset.tab === 'pos'"), 'when the search ends the Best position tab opens by itself');
     check((await squares()) === scattered, 'nothing changed on the board by itself');

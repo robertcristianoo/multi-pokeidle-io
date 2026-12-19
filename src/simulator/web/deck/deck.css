@@ -369,3 +369,9 @@ button.icon:hover { color: var(--text); }
 
 /* the "next step" badge sits above the card: the scrolling center column must leave room for it instead of clipping it */
 .center { padding-top: 12px; margin-top: -12px; }
+
+/* the position cards keep a sensible size even when there are few of them; the "nothing wins" message */
+.pane .poscards { grid-template-columns: repeat(auto-fill, minmax(170px, 240px)); justify-content: start; }
+.callout { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px 18px; border-radius: 10px; border: 1px solid #fcd34d40; background: #fcd34d0d; }
+.callout b { font-size: 15px; color: var(--warn); }
+.callout p { margin: 0; line-height: 1.5; color: var(--text); }

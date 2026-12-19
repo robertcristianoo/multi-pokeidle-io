@@ -116,6 +116,11 @@
       </div>
       <div class="pane" id="pane-pos" role="tabpanel" hidden>
         <p class="msg dim" id="pos-empty" data-i18n="sim.ui.pos.empty"></p>
+        <div class="callout" id="pos-hopeless" hidden>
+          <b data-i18n="sim.ui.pos.hopeless.title">No position solves this fight</b>
+          <p data-i18n="sim.ui.pos.hopeless.body"></p>
+          <button type="button" class="primary" id="pos-to-weak" data-i18n="sim.ui.pos.hopeless.cta">See the weaknesses</button>
+        </div>
         <div class="positions" id="positions" hidden>
           <h3 id="h-pos" data-i18n="sim.ui.pos.title">Positions to compare</h3>
           <p class="hint" id="pos-sub"></p>
