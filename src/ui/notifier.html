@@ -251,7 +251,8 @@
   function renderEvents() {
     if (!eventsBuilt) {
       $('events').replaceChildren(...state.eventTypes.flatMap((e) => {
-        const r = row(`ev-${e}`, state.events[e] !== false, t(`notifier.event.${e}.name`), t(`notifier.event.${e}.desc`));
+        const label = state.eventLabels?.[e]; // optional events come with their own texts
+        const r = row(`ev-${e}`, state.events[e] !== false, label ? label.name : t(`notifier.event.${e}.name`), label ? label.desc : t(`notifier.event.${e}.desc`));
         const x = extra(e);
         return x ? [r, x] : [r];
       }));
