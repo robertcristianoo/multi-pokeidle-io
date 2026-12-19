@@ -13,7 +13,7 @@ const { t, loadPage, onChange } = require('./i18n');
 
 // Event types the app (or an add-on module) can emit. `sale` has no source yet (the game has no reliable "sold" message):
 // it is reserved for modules that call `emit()` through the host.
-const UI_EVENTS = ['shiny', 'capture', 'offline', 'supplies', 'level', 'energy', 'daily', 'stall'];
+const UI_EVENTS = ['shiny', 'capture', 'offline', 'supplies', 'level', 'energy', 'daily', 'stall', 'chest'];
 const EVENT_TYPES = [...UI_EVENTS, 'sale'];
 // Off until the player opts in: captures are the noisy one (sent as a summary every N minutes); the level goal, the energy
 // limit and the daily report need a value or a choice from the player first.
