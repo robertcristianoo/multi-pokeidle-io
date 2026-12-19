@@ -6,6 +6,8 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { build, pickData } = require('../tools/build-sim-site');
+const { brCode } = require('../src/pix');
+const { PIX_KEY } = require('../src/pix-key');
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp' };
 const PREFIX = '/multi-pokeidle-io';
@@ -43,6 +45,7 @@ app.whenReady().then(async () => {
   check(refs.length > 10 && refs.every((r) => fs.existsSync(path.join(sim, r))), `every file the page loads exists (${refs.length} references)`);
   check(html.indexOf('web-sim.js') < html.indexOf('src="app.js"'), 'the browser bridge loads before the page logic');
   check(/MIT License/.test(fs.readFileSync(path.join(out, 'simulador', 'THIRD-PARTY-NOTICES.txt'), 'utf8')) && fs.existsSync(path.join(out, 'simulador', 'brand.png')), 'the published page carries the MIT notice of the copied code and the project brand');
+  check(/<link rel="icon"[^>]*href="brand\.png"/.test(html) && /<link rel="icon"[^>]*href="simulador\/brand\.png"/.test(fs.readFileSync(path.join(out, 'index.html'), 'utf8')), 'the page and the site root declare the tab icon');
   check(fs.existsSync(path.join(out, '.nojekyll')) && fs.readFileSync(path.join(out, 'index.html'), 'utf8').includes('simulador/'), 'the site root sends visitors to the simulator');
   check(result.data.source === 'bundled' && result.data.players >= 20, 'without fresh data the bundled snapshot is published');
 
@@ -66,7 +69,14 @@ app.whenReady().then(async () => {
   await win.loadURL(`http://127.0.0.1:${server.address().port}${PREFIX}/simulador/`);
   check(await waitFor(() => ev('!!window.sim && document.querySelectorAll("#board .cell").length > 20'), 10000), 'the page loads under the sub-path with the board drawn');
   check((await ev('document.querySelectorAll("#langs button[data-lang]").length')) === 3, 'the three language flags are there');
-  check((await ev('document.getElementById("cafe-btn").hidden')) === true, 'the Cafézin button stays hidden on the web page');
+  check((await ev('document.getElementById("cafe-btn").hidden')) === false, 'the Cafézin button is shown on the web page');
+  await ev('document.getElementById("cafe-btn").click()');
+  check(await waitFor(() => ev('!!document.querySelector("dialog.cafedlg[open]")'), 4000), 'the Cafézin button opens the PIX dialog');
+  check((await ev('document.querySelector(".cafedlg .cafe-qr img").src.startsWith("data:image/")')) === true, 'the dialog draws the PIX QR code');
+  check((await ev('document.querySelector(".cafedlg .cafe-key").textContent')) === PIX_KEY && (await ev('window.SIM_CAFE.payload')) === brCode({ chave: PIX_KEY }), 'the dialog shows the same PIX key and copy-and-paste code as the deck');
+  check((await ev('document.querySelector(".cafedlg h2").textContent')).length > 3, 'the dialog has its translated title');
+  await ev('document.querySelector(".cafedlg .cafe-close").click()');
+  check((await ev('!document.querySelector("dialog.cafedlg[open]")')) === true, 'the dialog closes');
   check(await ev('getComputedStyle(document.getElementById("opp-read")).display === "none" && getComputedStyle(document.getElementById("paste-btn")).display === "none"'), 'the controls that need the game (exact reading, paste a fight) are hidden');
   check(await ev('window.sim.readExact("x").then((r) => r.status === "offline")'), 'an exact reading is never available in a browser');
   check(await ev('window.sim.lookup("zzz-not-a-player").then((r) => !r.ok && r.error === "notfound")'), 'a player outside the published reading is "not found"');

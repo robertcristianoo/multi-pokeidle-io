@@ -5,7 +5,7 @@ const { BrowserWindow, clipboard, ipcMain } = require('electron');
 const { brCode } = require('./pix');
 const { t, loadPage } = require('./i18n');
 
-const PIX_KEY = '9ea62c54-f23c-45e3-816b-6bb71d48e803'; // chave PIX aleatória do autor (feita para ser compartilhada)
+const { PIX_KEY } = require('./pix-key'); // chave PIX aleatória do autor (feita para ser compartilhada)
 const PRELOAD = path.join(__dirname, 'preload', 'cafe.js');
 const PAGE = path.join(__dirname, 'ui', 'cafe.html');
 

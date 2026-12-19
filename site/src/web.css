@@ -2,3 +2,15 @@
 #mine-read, #opp-read, #paste-btn { display: none !important; }
 .webnote { margin: 0 0 12px; padding: 8px 12px; border: 1px dashed var(--violet); border-radius: 8px; background: var(--violet-soft); color: #d8c2ff; font-size: 12.5px; line-height: 1.45; }
 .webnote a { color: var(--green); }
+/* "Buy me a coffee" dialog (site/src/web-cafe.js) */
+.cafedlg { width: min(92vw, 380px); padding: 20px; border: 1px solid var(--violet); border-radius: 12px; background: var(--bg, #0e0b13); color: var(--text); text-align: center; }
+.cafedlg::backdrop { background: rgba(0, 0, 0, 0.65); }
+.cafedlg h2 { margin: 0 0 6px; font-size: 19px; }
+.cafedlg p { margin: 6px 0; color: var(--muted); }
+.cafedlg button { margin: 4px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--violet); background: var(--violet-soft); color: var(--text); font: inherit; cursor: pointer; }
+.cafedlg button:hover { background: var(--violet); }
+.cafedlg .cafe-close { background: transparent; margin-top: 10px; }
+.cafe-qr { display: inline-block; margin: 14px 0 10px; padding: 12px; border-radius: 10px; background: #fff; }
+.cafe-qr img { display: block; width: 220px; height: 220px; image-rendering: pixelated; }
+.cafe-key { margin: 4px 0 12px; font: 12px Consolas, monospace; color: var(--muted); word-break: break-all; }
+.cafe-ok { min-height: 18px; color: var(--green); font-size: 13px; }

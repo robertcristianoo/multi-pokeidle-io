@@ -4,6 +4,8 @@
 // the language choice), and the build fails if a rewrite finds nothing to change, so a refactor of the page is noticed.
 const fs = require('fs');
 const path = require('path');
+const { brCode } = require('../src/pix');
+const { PIX_KEY } = require('../src/pix-key');
 
 const ROOT = path.join(__dirname, '..');
 const WEB = path.join(ROOT, 'src', 'simulator', 'web');
@@ -49,6 +51,9 @@ function build({ out = path.join(ROOT, 'site', 'dist'), data = null, api = '' } 
     "const asked = new URLSearchParams(location.search).get('lang') || (function () { try { const s = localStorage.getItem('sim.lang'); if (s) return s; } catch (e) { /* storage off */ } const n = (navigator.language || 'en').toLowerCase(); return n.indexOf('pt') === 0 ? 'pt-BR' : n.indexOf('es') === 0 ? 'es' : 'en'; })();",
     'the language choice');
   write(path.join(sim, 'vendor', 'ui-i18n.js'), ui);
+  // "Buy me a coffee": the deck's PIX key and QR library; the copy-and-paste code is made here, so the page needs no PIX code of its own
+  write(path.join(sim, 'vendor', 'qrcode.js'), read(ROOT, 'src', 'ui', 'vendor', 'qrcode.js'));
+  write(path.join(sim, 'cafe-data.js'), `window.SIM_CAFE = ${JSON.stringify({ chave: PIX_KEY, payload: brCode({ chave: PIX_KEY }) })};\n`);
 
   // the page logic: relative paths instead of the deck's server routes
   let app = read(WEB, 'deck', 'app.js');
@@ -66,7 +71,7 @@ function build({ out = path.join(ROOT, 'site', 'dist'), data = null, api = '' } 
   html = must(html, '../js/', 'js/', 'engine paths');
   html = must(html, '<link rel="stylesheet" href="deck.css">', '<link rel="stylesheet" href="deck.css">\n<link rel="stylesheet" href="web.css">', 'styles');
   html = must(html, '</header>', '</header>\n<p class="webnote" data-i18n-html="sim.web.note"></p>', 'web note');
-  html = must(html, '<script src="app.js"></script>', '<script src="config.js"></script>\n<script src="web-sim.js"></script>\n<script src="app.js"></script>\n<script src="lang-switch.js"></script>', 'page scripts');
+  html = must(html, '<script src="app.js"></script>', '<script src="config.js"></script>\n<script src="web-sim.js"></script>\n<script src="cafe-data.js"></script>\n<script src="vendor/qrcode.js"></script>\n<script src="web-cafe.js"></script>\n<script src="app.js"></script>\n<script src="lang-switch.js"></script>', 'page scripts');
   if (api) {
     const origin = new URL(api).origin;
     html = must(html, "connect-src 'self';", `connect-src 'self' ${origin};`, 'the proxy origin');
@@ -74,7 +79,7 @@ function build({ out = path.join(ROOT, 'site', 'dist'), data = null, api = '' } 
   write(path.join(sim, 'index.html'), html);
 
   // web-only files
-  for (const f of ['web-sim.js', 'web.css', 'web-i18n.js', 'lang-switch.js']) fs.copyFileSync(path.join(SITE, f), path.join(sim, f));
+  for (const f of ['web-sim.js', 'web-cafe.js', 'web.css', 'web-i18n.js', 'lang-switch.js']) fs.copyFileSync(path.join(SITE, f), path.join(sim, f));
   write(path.join(sim, 'config.js'), api ? read(SITE, 'config.js').replace("window.SIM_API = '';", `window.SIM_API = ${JSON.stringify(api)};`) : read(SITE, 'config.js'));
 
   // the ranking reading
@@ -82,7 +87,7 @@ function build({ out = path.join(ROOT, 'site', 'dist'), data = null, api = '' } 
   fs.copyFileSync(picked.file, path.join(sim, 'adversarios.json'));
 
   // the site root sends visitors to the simulator; .nojekyll keeps GitHub Pages from reprocessing the files
-  write(path.join(out, 'index.html'), '<!doctype html><meta charset="utf-8"><title>PokeIdle tools</title><meta http-equiv="refresh" content="0; url=simulador/"><a href="simulador/">Simulator</a>\n');
+  write(path.join(out, 'index.html'), '<!doctype html><meta charset="utf-8"><title>PokeIdle tools</title><link rel="icon" type="image/png" href="simulador/brand.png"><meta http-equiv="refresh" content="0; url=simulador/"><a href="simulador/">Simulator</a>\n');
   write(path.join(out, '.nojekyll'), '');
   return { out, simulator: sim, data: picked };
 }
