@@ -422,7 +422,7 @@ function loadExtensions() {
   }
   // PvP simulator (⚔): also separate; it keeps the exact opponent teams read from the game's profiles
   try {
-    simulatorCtl = createSimulator({ getSlots: () => liveSlots(), sendLog, openCafe: () => cafeCtl?.show(), setLang: (code) => setLanguage(code) });
+    simulatorCtl = createSimulator({ getSlots: () => liveSlots(), sendLog, openCafe: () => cafeCtl?.show(), setLang: (code) => setLanguage(code), getAccountNick: (id) => accountNames.get(id) });
     exts.push(simulatorCtl);
   } catch (err) {
     console.error('failed to load the PvP simulator:', err);

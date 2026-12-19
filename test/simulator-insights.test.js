@@ -62,9 +62,11 @@ app.whenReady().then(async () => {
     // the steps open in order: with nothing loaded the opponent and the result are locked
     check(await run("['step-opp', 'step-result'].every((id) => document.getElementById(id).classList.contains('locked') && document.getElementById(id).inert)"), 'at the start the opponent and the result steps are locked');
     check((await run("document.querySelector('#step-result .lockmsg').textContent")) === PT['sim.ui.lock.result'], 'the locked result step says what comes first');
+    check(await run("document.getElementById('step-mine').classList.contains('next') && !document.getElementById('step-opp').classList.contains('next')"), 'at the start the first step is the one highlighted');
     await run(`(() => { document.getElementById('mine-nick').value = 'Amy'; document.getElementById('mine-form').requestSubmit(); })()`);
     check(await waitFor(() => run('document.querySelectorAll("#mine-team .pk").length === 3'), 8000), 'your team loads');
     check(await run("!document.getElementById('step-opp').inert && document.getElementById('step-result').inert"), 'with your team loaded the opponent step opens and the result step stays locked');
+    check(await run("document.getElementById('step-opp').classList.contains('next') && !document.getElementById('step-mine').classList.contains('next') && document.activeElement.id === 'opp-search'"), 'after your team the opponent step is highlighted and takes the cursor');
     // the opponent field lists every known trainer in ranking order on click, and narrows while typing
     await run("document.getElementById('opp-search').click()");
     const all = await run("[...document.querySelectorAll('#opp-list li .pos')].map((e) => e.textContent).join(',')");
@@ -77,6 +79,8 @@ app.whenReady().then(async () => {
     await run(`document.querySelector('#opp-list li').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
     check(await waitFor(() => run('!document.getElementById("weak-body").hidden'), 4000), 'with both teams the weaknesses appear');
     check(await run("!document.getElementById('step-result').inert && !document.getElementById('step-result').classList.contains('locked')"), 'once an opponent is chosen the result step opens');
+    check(await run("document.getElementById('step-result').classList.contains('next') && !document.getElementById('step-opp').classList.contains('next') && document.activeElement.id === 'simulate'"), 'after the opponent the result step is highlighted and the cursor goes to Simulate');
+    check((await run("document.getElementById('step-result').dataset.next")) === PT['sim.ui.next'], 'the highlighted step carries its badge text');
     // the stepper on top, the opponent strip and the precision cards of the new layout
     check((await run("['st-1', 'st-2', 'st-3'].map((id) => document.getElementById(id).className).join()")) === 'st done,st done,st now', 'the stepper marks your team and the opponent as done and the result as next');
     check((await run("document.querySelector('#st-1 em').textContent")).startsWith('Amy'), 'the first step shows the loaded team');
@@ -90,6 +94,11 @@ app.whenReady().then(async () => {
     check(await run("!document.getElementById('step-opp').classList.contains('picking')"), 'Esc leaves the picker and keeps the chosen opponent');
     const prec = await run("[...document.querySelectorAll('#precision button')].map((b) => b.querySelector('.pn').textContent + '|' + b.querySelector('.pm').textContent).join(';')");
     check(/500/.test(prec) && /5\.?000/.test(prec) && /4\.4/.test(prec) && /3\.1/.test(prec) && /1\.4/.test(prec), `the precision cards state the fights and the margin of error (${prec})`);
+    check((await run("document.querySelector('#precision button.on').dataset.n")) === '500', 'Quick is the default precision');
+    check(await run("document.getElementById('precision').parentElement.contains(document.getElementById('simulate')) && document.getElementById('precision').parentElement.contains(document.getElementById('best'))"), 'Simulate and Best position sit under the precision cards');
+    check((await run("[...document.querySelectorAll('#tabbar button')].map((b) => b.dataset.tab).join()")) === 'weak,res,pos' && (await run("document.querySelector('#tabbar button.on').dataset.tab")) === 'weak', 'the tabs are Weaknesses, Result details, Best position, and Weaknesses opens first');
+    check(await run("!document.querySelector('.boardhint') && !document.getElementById('auto-mine') && !document.getElementById('auto-opp')"), 'the board has no explanatory text and no auto-position buttons');
+    check(await run("document.getElementById('est-note').hidden && !!document.getElementById('est-note').dataset.tip"), 'the estimated-opponent note is a hint that waits for a result');
     // the tabs under the board switch the panes
     await run("document.querySelector('#tabbar button[data-tab=weak]').click()");
     check(await run("!document.getElementById('weak').hidden && document.getElementById('pane-res').hidden && document.getElementById('pane-pos').hidden && document.querySelector('#tabbar button.on').dataset.tab === 'weak'"), 'the Weaknesses tab shows only its pane');
@@ -159,7 +168,7 @@ app.whenReady().then(async () => {
 
     // 7. ranking range: your team against every team between two positions, with its blocks, its hardest matchups and "open this fight"
     await run('document.querySelector("#mode button[data-mode=range]").click()');
-    check(await run('!document.getElementById("range-box").hidden && document.getElementById("one-box").hidden && document.getElementById("auto-opp").hidden'), 'the range mode shows its controls and hides the single opponent');
+    check(await run('!document.getElementById("range-box").hidden && document.getElementById("one-box").hidden'), 'the range mode shows its controls and hides the single opponent');
     await run(`(() => { document.getElementById('r-from').value = '1'; document.getElementById('r-to').value = '25'; document.getElementById('r-to').dispatchEvent(new Event('change')); })()`);
     check((await run('document.getElementById("r-count").textContent')).startsWith(PT['sim.ui.range.count'].split('{')[0]) && /25/.test(await run('document.getElementById("r-count").textContent')), 'the range says how many teams it has');
     check(await run('document.querySelectorAll("#board .cell.opp img").length') === 0, 'the opponent side of the board is empty in range mode');

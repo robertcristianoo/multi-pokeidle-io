@@ -16,7 +16,7 @@
   const compact = new Intl.NumberFormat(window.lang || 'en', { notation: 'compact', maximumFractionDigits: 1 });
 
   // team: { nick, source: 'exact' | 'estimated', entries: [...], casas: [...], posicao?, pontos?, stale? }
-  const S = { mine: null, opp: null, players: [], sel: null, n: 1000, worker: null, runId: 0, running: false, mineSeq: 0, search: null, undo: null, positions: null, mode: 'one', range: { de: 1, ate: 100 }, rangeCache: null, pool: null };
+  const S = { mine: null, opp: null, players: [], sel: null, n: 500, worker: null, runId: 0, running: false, mineSeq: 0, search: null, undo: null, positions: null, mode: 'one', range: { de: 1, ate: 100 }, rangeCache: null, pool: null, lastRun: null, step: 0, restoring: false, meKey: null };
 
   const spriteOf = (id, shiny) => {
     const pair = window.PI_SPRITES && window.PI_SPRITES[id];
@@ -58,12 +58,14 @@
     if (!S.mine) {
       box.append(el('p', 'empty', t('sim.ui.empty')));
       for (let i = 0; i < 5; i++) { const s = el('div', 'pk slot'); s.setAttribute('aria-hidden', 'true'); box.append(s); }
+      markMe();
       return;
     }
     const head = el('div', 'teamhead');
     head.append(el('b', '', S.mine.nick), tag(S.mine.source));
     box.append(head);
     S.mine.entries.forEach((e) => box.append(pkCard(e)));
+    markMe();
   }
   function pkCard(e) {
     const card = el('div', 'pk');
@@ -384,13 +386,26 @@
     set('#st-1', mine ? 'done' : 'now', mine ? `${S.mine.nick} · ${t('sim.ui.step.pk', { n: S.mine.entries.length })}` : t('sim.ui.step.todo'));
     set('#st-2', !mine ? 'locked' : rdy ? 'done' : 'now', mine ? oppText : t('sim.ui.step.locked'));
     set('#st-3', !rdy ? 'locked' : shown ? 'done' : 'now', shown ? t('sim.ui.step.chance', { pct: pctText(S.lastWin.p) }) : rdy ? t('sim.ui.step.ready') : t('sim.ui.step.locked'));
+    // the step to fill next is highlighted, and the cursor moves to it when the previous step has just been completed
+    const cur = !mine ? 1 : !rdy ? 2 : !shown ? 3 : 0;
+    for (const [n, id] of [[1, '#step-mine'], [2, '#step-opp'], [3, '#step-result']]) {
+      const card = $(id);
+      card.classList.toggle('next', cur === n);
+      card.dataset.next = t(n === 1 ? 'sim.ui.here' : 'sim.ui.next');
+    }
+    if (cur > S.step && S.step > 0 && !S.restoring) focusStep(cur);
+    S.step = cur;
+  }
+  function focusStep(n) {
+    const target = n === 2 ? (S.mode === 'one' ? $('#opp-search') : $('#r-from')) : n === 3 ? $('#simulate') : null;
+    if (target && !target.disabled) target.focus();
   }
 
   // what is shown for the last result: the big number (hero) and the details (tab)
   function setOut(hidden) {
     $('#out').hidden = hidden;
     $('#hero-empty').hidden = !hidden;
-    if (hidden) $('#est-note').hidden = true;
+    if (hidden) { $('#est-note').hidden = true; S.lastRun = null; }
     $('#out-detail').hidden = hidden;
     $('#res-empty').hidden = !hidden;
     stepper();
@@ -458,7 +473,6 @@
     for (const b of $('#mode').children) b.classList.toggle('on', b.dataset.mode === mode);
     $('#one-box').hidden = mode !== 'one';
     $('#range-box').hidden = mode !== 'range';
-    $('#auto-opp').hidden = mode !== 'one';
     syncPicker();
     renderRange();
     renderBoard();
@@ -521,6 +535,7 @@
     const pct = Math.round(p * 1000) / 10;
     const margin = 196 * Math.sqrt((p * (1 - p)) / r.lutas);
     setOut(false);
+    S.lastRun = { kind: 'one', r };
     $('#win-pct').textContent = pct.toFixed(1);
     const bar = $('#win-bar');
     bar.style.width = `${pct}%`;
@@ -625,6 +640,7 @@
     const fights = rows.reduce((s, x) => s + x.r.lutas, 0);
     const marginPts = (196 * Math.sqrt(rows.reduce((s, x) => s + (x.p * (1 - x.p)) / x.r.lutas, 0))) / n;
     S.lastWin = { mine, opp: oppKey(), p: mean, casas: mine.casas.join() };
+    S.lastRun = { kind: 'range', results, teams };
     paintGauge(mean, marginPts, fights, rows.reduce((s, x) => s + x.r.duracaoMedia, 0) / n);
     $('#range-out').hidden = false;
     $('#est-note').hidden = teams.every((x) => x.source === 'exact');
@@ -1168,6 +1184,91 @@
     ]);
   }
 
+  // ---------- myself (inside the deck) ----------
+  // the open accounts whose player name is known: "Myself" loads that player's team (and reads it exactly from the game)
+  async function refreshMe() {
+    if (!window.sim || !window.sim.accounts) return;
+    let list = [];
+    try { list = await window.sim.accounts(); } catch { return; }
+    list = Array.isArray(list) ? list.filter((a) => a && typeof a.nick === 'string' && a.nick) : [];
+    const key = list.map((a) => a.nick).join('|');
+    if (key !== S.meKey) {
+      S.meKey = key;
+      const box = $('#me-chips');
+      box.replaceChildren();
+      $('#me-row').hidden = !list.length;
+      $('#me-label').textContent = t(list.length > 1 ? 'sim.ui.me.pick' : 'sim.ui.me');
+      for (const a of list) {
+        const b = el('button', 'mechip', a.nick);
+        b.type = 'button';
+        b.dataset.nick = a.nick;
+        b.title = t('sim.ui.me.tip', { nick: a.nick });
+        b.addEventListener('click', () => { $('#mine-nick').value = a.nick; loadMine(a.nick); });
+        box.append(b);
+      }
+    }
+    markMe();
+  }
+  function markMe() {
+    for (const b of $('#me-chips').children) b.classList.toggle('on', !!S.mine && S.mine.nick.toLowerCase() === b.dataset.nick.toLowerCase());
+  }
+
+  // ---------- keep the work across a reload (a language change) ----------
+  const SESSION_KEY = 'sim.session';
+  const currentTab = () => { const b = $('#tabbar').querySelector('.on'); return b ? b.dataset.tab : 'weak'; };
+  function saveSession() {
+    try {
+      if (!S.mine) { sessionStorage.removeItem(SESSION_KEY); return; }
+      const P = S.positions;
+      const posOk = !!P && P.mine === S.mine && P.key === oppKey();
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify({
+        v: 1, mine: S.mine, opp: S.opp, mode: S.mode, range: S.range, n: S.n, tab: currentTab(), nick: $('#mine-nick').value,
+        lastRun: S.lastRun, positions: posOk ? { lutas: P.lutas, advs: P.advs, pos: P.pos } : null,
+        undo: S.undo && S.undo.mine === S.mine ? { casas: S.undo.casas } : null,
+      }));
+    } catch { /* storage off or full: the page just starts clean */ }
+  }
+  function restoreSession() {
+    let snap = null;
+    try { snap = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null'); } catch { snap = null; }
+    const okTeam = (x) => x && Array.isArray(x.entries) && Array.isArray(x.casas) && typeof x.nick === 'string';
+    if (!snap || snap.v !== 1 || !okTeam(snap.mine)) return false;
+    S.restoring = true;
+    S.mine = snap.mine;
+    S.opp = okTeam(snap.opp) ? snap.opp : null;
+    S.mode = snap.mode === 'range' ? 'range' : 'one';
+    if (snap.range && Number.isInteger(snap.range.de) && Number.isInteger(snap.range.ate)) S.range = { de: snap.range.de, ate: snap.range.ate };
+    S.n = [500, 1000, 5000].includes(snap.n) ? snap.n : 500;
+    for (const b of $('#precision').children) b.classList.toggle('on', Number(b.dataset.n) === S.n);
+    for (const b of $('#mode').children) b.classList.toggle('on', b.dataset.mode === S.mode);
+    $('#one-box').hidden = S.mode !== 'one';
+    $('#range-box').hidden = S.mode !== 'range';
+    $('#r-from').value = S.range.de;
+    $('#r-to').value = S.range.ate;
+    $('#mine-nick').value = typeof snap.nick === 'string' && snap.nick ? snap.nick : S.mine.nick;
+    $('#mine-read').hidden = S.mine.source === 'exact';
+    renderMine();
+    renderOpp();
+    renderBoard();
+    renderRange();
+    resetResult();
+    if (ready()) {
+      const run = snap.lastRun;
+      if (run && run.kind === 'one' && S.mode === 'one' && run.r && Array.isArray(run.r.porPokemon && run.r.porPokemon.a)) showResult(run.r, S.mine, S.opp);
+      else if (run && run.kind === 'range' && S.mode === 'range' && Array.isArray(run.results) && Array.isArray(run.teams) && run.results.length === run.teams.length) showRange(run.results, run.teams, S.mine);
+      const p = snap.positions;
+      if (p && Array.isArray(p.pos) && p.pos.length && Array.isArray(p.advs)) {
+        S.positions = { mine: S.mine, key: oppKey(), lutas: p.lutas, advs: p.advs, pos: p.pos };
+        renderPositions();
+      }
+      if (snap.undo && Array.isArray(snap.undo.casas)) { S.undo = { mine: S.mine, casas: snap.undo.casas }; $('#best-undo').hidden = false; }
+    }
+    setTab(['weak', 'res', 'pos'].includes(snap.tab) ? snap.tab : 'weak');
+    S.restoring = false;
+    stepper();
+    return true;
+  }
+
   // ---------- start ----------
   function bind() {
     $('#best').addEventListener('click', bestPosition);
@@ -1188,10 +1289,14 @@
     $('#board').setAttribute('aria-label', t('sim.ui.board'));
     $('#precision').setAttribute('aria-label', t('sim.ui.precision'));
     for (const [id, key] of [['#paste-btn', 'sim.paste.btn'], ['#rules-btn', 'sim.rules.btn'], ['#help', 'sim.ui.help']]) $(id).setAttribute('aria-label', t(key));
+    const note = $('#est-note');
+    note.textContent = '\u24d8 ' + t('sim.ui.estimated');
+    note.dataset.tip = t('sim.ui.estNote');
+    note.setAttribute('aria-label', t('sim.ui.estNote'));
     // language flags: inside the deck the app changes its language; on the web page lang-switch.js reloads it
     for (const b of $('#langs').children) {
       b.setAttribute('aria-pressed', String(b.dataset.lang === window.lang));
-      b.addEventListener('click', () => { if (window.sim && window.sim.setLang) window.sim.setLang(b.dataset.lang); });
+      b.addEventListener('click', () => { saveSession(); if (window.sim && window.sim.setLang) window.sim.setLang(b.dataset.lang); });
     }
     // the Cafézin window only exists inside the deck
     if (window.sim && window.sim.cafe) {
@@ -1237,8 +1342,6 @@
         if (seq === S.mineSeq) mineBusy(false);
       }
     });
-    $('#auto-mine').addEventListener('click', () => { if (S.mine) { autoPlace(S.mine); S.sel = null; renderBoard(); resetResult(); } });
-    $('#auto-opp').addEventListener('click', () => { if (S.mode === 'one' && S.opp) { autoPlace(S.opp); S.sel = null; renderBoard(); resetResult(); } });
     $('#simulate').addEventListener('click', () => { if (!S.running) setTab('res'); simulate(); });
     $('#precision').addEventListener('click', (ev) => {
       const b = ev.target.closest('button[data-n]');
@@ -1273,12 +1376,19 @@
     renderOpp();
     renderBoard();
     resetResult();
+    window.addEventListener('pagehide', saveSession);
+    window.addEventListener('beforeunload', saveSession);
     await loadPlayers();
+    refreshMe();
+    setInterval(refreshMe, 10000);
     // the background reading can finish while the window is open: pick up the new list without a reload
     setInterval(loadPlayers, 60000);
-    let saved = '';
-    try { saved = localStorage.getItem('sim.mineNick') || ''; } catch { /* storage off */ }
-    if (saved) { $('#mine-nick').value = saved; loadMine(saved); }
+    if (restoreSession()) markMe();
+    else {
+      let saved = '';
+      try { saved = localStorage.getItem('sim.mineNick') || ''; } catch { /* storage off */ }
+      if (saved) { $('#mine-nick').value = saved; loadMine(saved); }
+    }
     if (!window.SimTutorial.seen()) setTimeout(startTutorial, 700);
   }
   start();

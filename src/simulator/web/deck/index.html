@@ -46,6 +46,10 @@
       <button type="submit" class="primary" id="mine-load" data-i18n="sim.ui.load">Load</button>
     </form>
     <div class="row"><button type="button" id="mine-read" hidden data-i18n="sim.ui.readExact">Read exact team</button></div>
+    <div class="merow" id="me-row" hidden>
+      <small id="me-label" data-i18n="sim.ui.me">Myself</small>
+      <div class="mechips" id="me-chips"></div>
+    </div>
     <p class="msg" id="mine-msg" role="status"></p>
     <div class="team" id="mine-team"></div>
   </section>
@@ -55,7 +59,10 @@
       <p class="lockmsg" hidden></p>
       <div class="herotop">
         <div class="herol">
-          <small class="eyebrow" data-i18n="sim.ui.win.label">Chance to win</small>
+          <div class="eyerow">
+            <small class="eyebrow" data-i18n="sim.ui.win.label">Chance to win</small>
+            <button type="button" class="infochip" id="est-note" hidden></button>
+          </div>
           <div id="hero-empty" class="gauge"><div class="big dim"><span>?</span><small>%</small></div></div>
           <div id="out" hidden>
             <div class="gauge">
@@ -71,26 +78,23 @@
         <div class="heror">
           <div class="preclabel"><span class="label" data-i18n="sim.ui.precision">Precision</span><span class="hint" id="prec-note" data-i18n="sim.ui.p.hint"></span></div>
           <div class="prec" id="precision" role="group">
-            <button type="button" data-n="500"><b data-i18n="sim.ui.p.quick">Quick</b><span class="pn"></span><span class="pm"></span><span class="pt"></span></button>
-            <button type="button" data-n="1000" class="on"><b data-i18n="sim.ui.p.normal">Normal</b><span class="pn"></span><span class="pm"></span><span class="pt"></span></button>
+            <button type="button" data-n="500" class="on"><b data-i18n="sim.ui.p.quick">Quick</b><span class="pn"></span><span class="pm"></span><span class="pt"></span></button>
+            <button type="button" data-n="1000"><b data-i18n="sim.ui.p.normal">Normal</b><span class="pn"></span><span class="pm"></span><span class="pt"></span></button>
             <button type="button" data-n="5000"><b data-i18n="sim.ui.p.precise">Precise</b><span class="pn"></span><span class="pm"></span><span class="pt"></span></button>
           </div>
+          <div class="herobtns">
+            <button type="button" class="primary grow" id="simulate" data-i18n="sim.ui.simulate">Simulate</button>
+            <button type="button" id="best" data-i18n="sim.ui.best" data-i18n-title="sim.ui.best.tip">Best position</button>
+          </div>
+          <div class="bar" id="progress" hidden><i></i></div>
+          <p class="msg hintline" id="best-msg" role="status"></p>
         </div>
       </div>
-      <div class="herobtns">
-        <button type="button" class="primary grow" id="simulate" data-i18n="sim.ui.simulate">Simulate</button>
-        <button type="button" id="best" data-i18n="sim.ui.best" data-i18n-title="sim.ui.best.tip">Best position</button>
-      </div>
-      <p class="note" id="est-note" data-i18n="sim.ui.estNote" hidden></p>
-      <div class="bar" id="progress" hidden><i></i></div>
-      <p class="msg" id="best-msg" role="status"></p>
     </section>
 
     <section class="card boardcard" id="step-board" aria-label="board">
       <div class="boardbar">
         <button type="button" id="best-undo" hidden data-i18n="sim.ui.best.undo">Undo</button>
-        <button type="button" id="auto-mine" data-i18n="sim.ui.autoMine">Auto-position mine</button>
-        <button type="button" id="auto-opp" data-i18n="sim.ui.autoOpp">Auto-position opponent</button>
       </div>
       <div class="boardrow">
         <div class="boardwrap"><div class="board" id="board"></div></div>
@@ -99,7 +103,6 @@
             <span class="lg opp"><i></i><span data-i18n="sim.ui.lg.opp">Opponent</span> <b id="cnt-opp">0</b></span>
             <span class="lg me"><i></i><span data-i18n="sim.ui.lg.me">You</span> <b id="cnt-me">0</b></span>
           </div>
-          <p class="hint boardhint" data-i18n="sim.ui.boardHint"></p>
           <div class="selected"><small data-i18n="sim.ui.sel">Selected</small><b id="sel-name"></b></div>
         </div>
       </div>
@@ -107,11 +110,11 @@
 
     <section class="card tabs" id="tabs">
       <div class="tabbar" id="tabbar" role="tablist">
-        <button type="button" role="tab" data-tab="pos" class="on" data-i18n="sim.ui.tab.pos">Best position</button>
+        <button type="button" role="tab" data-tab="weak" class="on" data-i18n="sim.ui.tab.weak">Weaknesses</button>
         <button type="button" role="tab" data-tab="res" data-i18n="sim.ui.tab.res">Result details</button>
-        <button type="button" role="tab" data-tab="weak" data-i18n="sim.ui.tab.weak">Weaknesses</button>
+        <button type="button" role="tab" data-tab="pos" data-i18n="sim.ui.tab.pos">Best position</button>
       </div>
-      <div class="pane" id="pane-pos" role="tabpanel">
+      <div class="pane" id="pane-pos" role="tabpanel" hidden>
         <p class="msg dim" id="pos-empty" data-i18n="sim.ui.pos.empty"></p>
         <div class="positions" id="positions" hidden>
           <h3 id="h-pos" data-i18n="sim.ui.pos.title">Positions to compare</h3>
@@ -136,7 +139,7 @@
           <div class="stats" id="per-pk"></div>
         </div>
       </div>
-      <div class="pane" id="weak" role="tabpanel" hidden>
+      <div class="pane" id="weak" role="tabpanel">
         <p class="hint" data-i18n="sim.ui.weak.sub"></p>
         <p class="msg dim" id="weak-empty" data-i18n="sim.ui.weak.empty"></p>
         <div class="weakgrid" id="weak-body" hidden>

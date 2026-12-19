@@ -155,6 +155,7 @@ function createSimulator({
   sendLog = () => {},
   openCafe = () => {},
   setLang = () => {},
+  getAccountNick = () => null, // the player name of an open account (src/account-names.js)
   store = profiles.createProfileStore({ file: path.join(app.getPath('userData'), 'simulator-profiles.json') }),
   // the last profile exactly as the game sent it, to check the field names against a real answer
   sampleFile = path.join(app.getPath('userData'), 'simulator-profile-sample.json'),
@@ -165,6 +166,18 @@ function createSimulator({
   let win = null;
   let catalog = null;
   const readers = () => getSlots().filter((s) => s?.view?.webContents && !s.view.webContents.isDestroyed());
+  // the open accounts whose player name is known, one per name: what "Myself" in the page offers
+  function accountList() {
+    const seen = new Set();
+    const out = [];
+    for (const s of readers()) {
+      const nick = getAccountNick(s.id);
+      if (typeof nick !== 'string' || !nick || seen.has(nick.toLowerCase())) continue;
+      seen.add(nick.toLowerCase());
+      out.push({ id: s.id, nick });
+    }
+    return out;
+  }
   const call = (wc, code) => wc.executeJavaScript(code).catch(() => null);
 
   // Takes the profiles the open accounts have received (the player opening someone in the game, or a request below) into the store.
@@ -240,7 +253,8 @@ function createSimulator({
   }
 
   const fromWindow = (e) => !!win && !win.isDestroyed() && e.sender === win.webContents;
-  for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste', 'sim:cafe', 'sim:set-lang']) ipcMain.removeHandler(ch);
+  for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste', 'sim:cafe', 'sim:set-lang', 'sim:accounts']) ipcMain.removeHandler(ch);
+  ipcMain.handle('sim:accounts', (e) => (fromWindow(e) ? accountList() : []));
   ipcMain.handle('sim:lookup', (e, nick) => (fromWindow(e) ? lookup(nick) : null));
   ipcMain.handle('sim:read-exact', async (e, nick) => (fromWindow(e) ? { status: await readExact(String(nick ?? '').trim().slice(0, 30)) } : null));
   ipcMain.handle('sim:paste', (e, text) => (fromWindow(e) ? pasteMatch(String(text ?? '')) : null));
@@ -289,7 +303,7 @@ function createSimulator({
     readExact,
     win: () => win,
     lookup,
-    close: () => { clearInterval(timer); offLang?.(); for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste', 'sim:cafe', 'sim:set-lang']) ipcMain.removeHandler(ch); if (win && !win.isDestroyed()) win.close(); web.close(); },
+    close: () => { clearInterval(timer); offLang?.(); for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste', 'sim:cafe', 'sim:set-lang', 'sim:accounts']) ipcMain.removeHandler(ch); if (win && !win.isDestroyed()) win.close(); web.close(); },
     mainWin,
     // registers the profile reader before the account loads the game, like the other game-page readers
     onSlotCreated(_id, view) {
