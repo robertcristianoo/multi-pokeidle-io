@@ -1,13 +1,16 @@
 # Third-party notices
 
-## PvP simulator (`src/simulator/web/`)
+This project includes, or was shaped by, the work of the people and projects below. Each entry says what it is, where it
+comes from, under which terms it is used, and carries the notice those terms ask for. This file travels with the code: it is
+part of the app and it is published next to the web page of the simulator (`THIRD-PARTY-NOTICES.txt`).
+
+## briaoAle: PvP simulator code (`src/simulator/web/`)
 
 The PvP simulator (battle engine, board, species catalog, opponent data and interface) was written by **briaoAle** and is
 included with the author's knowledge and permission. Source: <https://github.com/briaoAle/tools>, taken from the commit
-that precedes `27ebfd2` ("Simulador sai do site"), which is `6aa8ceb` of 17 December 2026. It is kept as published, apart from removing the site navigation and the
-changelog and donation scripts of the original website. A copy of the license below travels with the code, in
-`src/simulator/web/LICENSE-briaoAle.txt` (and `simulador/LICENSE-briaoAle.txt` on the published web page). It is distributed
-under the MIT License:
+that precedes `27ebfd2` ("Simulador sai do site"), which is `6aa8ceb` of 17 December 2026. It is kept as published, apart
+from removing the site navigation and the changelog and donation scripts of the original website. It is distributed under
+the MIT License:
 
 ```
 MIT License
@@ -32,6 +35,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Renat3x: Pokemulti
+
+The PvP tool of **Renat3x**, [Pokemulti](https://github.com/Renat3x/Pokemulti), informed the design of this simulator (what to
+read from a player's profile, and how to present it). It is used with the author's permission. No source code of Pokemulti
+is included in this project; its own license (AGPL-3.0) applies to that code and to nothing here. If code of it is ever
+brought in, this entry must be updated with the notice its license requires.
+
+## Sprites and game data
 
 The Pokémon sprites that the page loads come from [PokeAPI/sprites](https://github.com/PokeAPI/sprites). This is an
 independent project with no relation to the creators of PokeIdle.

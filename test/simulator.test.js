@@ -39,8 +39,8 @@ app.whenReady().then(async () => {
     check((await get(`${origin}/..%2fmain.js`)).status === 404, 'a traversal request over HTTP gets 404');
     check(!/novidades|apoio\.js|livepix/.test(page.body), 'the original site changelog and donation scripts are not loaded');
     check(page.body.includes('sim.ui.brand') && page.body.includes('brand.png'), 'the page footer carries the project brand');
-    const lic = await get(`${origin}/LICENSE-briaoAle.txt`);
-    check(lic.status === 200 && /MIT License/.test(lic.body) && /Copyright \(c\) 2026 briaoAle/.test(lic.body) && /included in all\s+copies/.test(lic.body), 'the MIT notice and text of the copied code are served with it');
+    const notices = fs.readFileSync(path.join(__dirname, '..', 'THIRD-PARTY-NOTICES.md'), 'utf8');
+    check(/MIT License/.test(notices) && /Copyright \(c\) 2026 briaoAle/.test(notices) && /included in all\s+copies/.test(notices) && /Renat3x/.test(notices), 'the notices file carries the MIT text of the copied code and credits both authors');
     server.close();
 
     // the opponent teams: a saved tracker reading replaces the bundled snapshot, and a poor reading is not saved

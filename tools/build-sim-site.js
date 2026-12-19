@@ -39,7 +39,7 @@ function build({ out = path.join(ROOT, 'site', 'dist'), data = null, api = '' } 
   for (const d of ['catalogo', 'js', 'sprites']) copyDir(path.join(WEB, d), path.join(sim, d));
   // the page itself
   for (const f of ['deck.css', 'passives.js', 'units.js', 'tutorial.js', 'brand.png']) fs.copyFileSync(path.join(WEB, 'deck', f), path.join(sim, f));
-  fs.copyFileSync(path.join(WEB, 'LICENSE-briaoAle.txt'), path.join(sim, 'LICENSE-briaoAle.txt')); // the MIT notice stays with the copied code
+  fs.copyFileSync(path.join(ROOT, 'THIRD-PARTY-NOTICES.md'), path.join(sim, 'THIRD-PARTY-NOTICES.txt')); // the notices stay with the copied code
   // the shared translation files the page loads from /shared/ in the deck
   write(path.join(sim, 'vendor', 'i18n', 'core.js'), read(ROOT, 'src', 'i18n', 'core.js'));
   write(path.join(sim, 'vendor', 'i18n', 'areas', 'simulator.js'), read(ROOT, 'src', 'i18n', 'areas', 'simulator.js'));
