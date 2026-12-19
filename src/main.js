@@ -14,6 +14,7 @@ const { createPower } = require('./power');
 const { createCaptureWatch } = require('./capture-watch');
 const { createSettings } = require('./settings');
 const { createCafe } = require('./cafe'); // "pague-me um café" (PIX)
+const { createSimulator } = require('./simulator'); // PvP simulator window
 const { createEnergy } = require('./energy'); // power usage estimate and history
 const { createNotifier } = require('./notifier'); // phone notifications (ntfy, Telegram, Discord)
 const { createGameEvents } = require('./notifier-events'); // shiny and capture events for the notifier
@@ -225,6 +226,7 @@ let gamePatch = null; // marca a arte dos pokémon para o atalho da /hunt (src/g
 let license = null; // licença por máquina (src/license.js), lida antes de carregar os módulos
 let chromeExt = null; // extensões do Chromium por conta (src/chrome-ext.js)
 let cafeCtl = null; // janela do PIX (src/cafe.js)
+let simulatorCtl = null; // PvP simulator window (src/simulator.js)
 let energyCtl = null; // power usage monitor (src/energy.js)
 let notifierCtl = null; // phone notifications (src/notifier.js)
 let notifierWatch = null; // its account and routine watchers (src/notifier-watch.js)
@@ -417,6 +419,13 @@ function loadExtensions() {
     exts.push(require('./repricer')({ getSlots: () => slots, sendLog, onProblem: (p) => notifierWatch?.problem(p) }));
   } catch (err) {
     console.error('failed to load the market repricer:', err);
+  }
+  // PvP simulator (⚔): also separate; it keeps the exact opponent teams read from the game's profiles
+  try {
+    simulatorCtl = createSimulator({ getSlots: () => liveSlots(), sendLog, openCafe: () => cafeCtl?.show(), setLang: (code) => setLanguage(code), getAccountNick: (id) => accountNames.get(id) });
+    exts.push(simulatorCtl);
+  } catch (err) {
+    console.error('failed to load the PvP simulator:', err);
   }
   // Módulos adicionais (pasta ignorada pelo git; sem ela, nada é carregado)
   exts.push(...carregarExtras(montarHost()));
@@ -719,6 +728,7 @@ function createWindow() {
       help: () => toggleHelp(),
       settings: () => settingsCtl?.show(),
       cafe: () => cafeCtl?.show(),
+      simulator: () => simulatorCtl?.show().catch((err) => console.error('failed to open the PvP simulator:', err)),
       convite: () => conviteCtl?.show(),
       ultra: () => ultraCtl?.toggle(),
       zoomIn: (id) => setSlotZoom(id, slotZoom(id) + ZOOM_STEP),
@@ -827,6 +837,7 @@ function createWindow() {
     getLegacyAuto: () => loadConfig().points?.auto ?? null, // o resgate automático da versão anterior (migração única)
     userDataDir: app.getPath('userData'),
     notify: (n) => toastsCtl?.show(n),
+    notifyChest: (acc, m) => notifierCtl?.emit({ type: 'chest', acc, title: m.title, text: m.text }),
     maxAccounts: MAX_ACCOUNTS,
     timers: !process.env.PKMULTI_TEST,
   });

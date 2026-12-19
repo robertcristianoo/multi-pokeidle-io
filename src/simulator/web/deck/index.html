@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="sim.ui.title">PvP simulator</title>
+<link rel="stylesheet" href="deck.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1 data-i18n="sim.ui.title">PvP simulator</h1>
+    <p class="sub" data-i18n="sim.ui.sub"></p>
+  </div>
+  <ol class="stepper" id="stepper">
+    <li><button type="button" class="st" id="st-1"><b>1</b><span><small data-i18n="sim.ui.mine">Your team</small><em></em></span></button></li>
+    <li class="arrow" aria-hidden="true">›</li>
+    <li><button type="button" class="st" id="st-2"><b>2</b><span><small data-i18n="sim.ui.opp">Opponent</small><em></em></span></button></li>
+    <li class="arrow" aria-hidden="true">›</li>
+    <li><button type="button" class="st" id="st-3"><b>3</b><span><small data-i18n="sim.ui.result">Result</small><em></em></span></button></li>
+  </ol>
+  <div class="topright">
+    <span class="pill" id="data-at" hidden></span>
+    <div class="langs" id="langs" role="group" data-i18n-title="sim.ui.lang">
+      <button type="button" class="flag" data-lang="en" title="English" aria-label="English"><svg viewBox="0 0 24 16" width="24" height="16" aria-hidden="true"><rect width="24" height="16" fill="#fff"/><g fill="#b22234"><rect width="24" height="1.23"/><rect y="2.46" width="24" height="1.23"/><rect y="4.92" width="24" height="1.23"/><rect y="7.38" width="24" height="1.23"/><rect y="9.85" width="24" height="1.23"/><rect y="12.3" width="24" height="1.23"/><rect y="14.77" width="24" height="1.23"/></g><rect width="10.5" height="8.6" fill="#3c3b6e"/></svg></button>
+      <button type="button" class="flag" data-lang="pt-BR" title="Português" aria-label="Português"><svg viewBox="0 0 24 16" width="24" height="16" aria-hidden="true"><rect width="24" height="16" fill="#229e45"/><polygon points="12,1.6 22,8 12,14.4 2,8" fill="#f8d90f"/><circle cx="12" cy="8" r="3.6" fill="#2a3d8f"/></svg></button>
+      <button type="button" class="flag" data-lang="es" title="Español" aria-label="Español"><svg viewBox="0 0 24 16" width="24" height="16" aria-hidden="true"><rect width="24" height="16" fill="#c60b1e"/><rect y="4" width="24" height="8" fill="#ffc400"/></svg></button>
+    </div>
+    <button type="button" class="cafe" id="cafe-btn" hidden data-i18n="sim.ui.cafe" data-i18n-title="sim.ui.cafe.tip">☕ Cafézin</button>
+    <button type="button" class="icon" id="paste-btn" data-i18n-title="sim.paste.btn"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></svg></button>
+    <button type="button" class="icon" id="rules-btn" data-i18n-title="sim.rules.btn"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v18H6.5A2.5 2.5 0 0 0 4 22.5z"/><path d="M4 4.5V22"/></svg></button>
+    <button type="button" class="icon" id="help" data-i18n-title="sim.ui.help"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7"/><path d="M12 17h.01"/></svg></button>
+  </div>
+</header>
+
+<main class="stage">
+  <section class="card side side-l" id="step-mine" aria-labelledby="h-mine">
+    <div class="sidehead">
+      <small data-i18n="sim.ui.stepLabel.1">Step 1</small>
+      <h2 id="h-mine" data-i18n="sim.ui.mine">Your team</h2>
+      <p class="hint" data-i18n="sim.ui.mineHint"></p>
+    </div>
+    <form class="row" id="mine-form">
+      <input type="text" id="mine-nick" maxlength="30" autocomplete="off" spellcheck="false" data-i18n-placeholder="sim.ui.nickPh" data-i18n-title="sim.ui.nickPh">
+      <button type="submit" class="primary" id="mine-load" data-i18n="sim.ui.load">Load</button>
+    </form>
+    <div class="row"><button type="button" id="mine-read" hidden data-i18n="sim.ui.readExact">Read exact team</button></div>
+    <div class="merow" id="me-row" hidden>
+      <small id="me-label" data-i18n="sim.ui.me">Myself</small>
+      <div class="mechips" id="me-chips"></div>
+    </div>
+    <p class="msg" id="mine-msg" role="status"></p>
+    <div class="team" id="mine-team"></div>
+  </section>
+
+  <div class="center">
+    <section class="card hero" id="step-result" aria-label="result">
+      <p class="lockmsg" hidden></p>
+      <div class="herotop">
+        <div class="herol">
+          <div class="eyerow">
+            <small class="eyebrow" data-i18n="sim.ui.win.label">Chance to win</small>
+            <button type="button" class="infochip" id="est-note" hidden></button>
+          </div>
+          <div id="hero-empty" class="gauge"><div class="big dim"><span>?</span><small>%</small></div></div>
+          <div id="out" hidden>
+            <div class="gauge">
+              <div class="big"><span id="win-pct">0</span><small>%</small></div>
+              <div class="bigsub" data-i18n="sim.ui.win">chance to win</div>
+              <div class="track"><i id="win-bar"></i></div>
+              <div class="muted" id="win-margin"></div>
+              <div class="muted" id="win-time"></div>
+            </div>
+          </div>
+          <p class="msg" id="sim-msg" role="status" data-i18n="sim.ui.needTeams"></p>
+        </div>
+        <div class="heror">
+          <div class="preclabel"><span class="label" data-i18n="sim.ui.precision">Precision</span><span class="hint" id="prec-note" data-i18n="sim.ui.p.hint"></span></div>
+          <div class="prec" id="precision" role="group">
+            <button type="button" data-n="500" class="on"><b data-i18n="sim.ui.p.quick">Quick</b><span class="pn"></span><span class="pm"></span><span class="pt"></span></button>
+            <button type="button" data-n="1000"><b data-i18n="sim.ui.p.normal">Normal</b><span class="pn"></span><span class="pm"></span><span class="pt"></span></button>
+            <button type="button" data-n="5000"><b data-i18n="sim.ui.p.precise">Precise</b><span class="pn"></span><span class="pm"></span><span class="pt"></span></button>
+          </div>
+          <div class="herobtns">
+            <button type="button" class="primary grow" id="simulate" data-i18n="sim.ui.simulate">Simulate</button>
+            <button type="button" id="best" data-i18n="sim.ui.best" data-i18n-title="sim.ui.best.tip">Best position</button>
+          </div>
+          <div class="bar" id="progress" hidden><i></i></div>
+          <p class="msg hintline" id="best-msg" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card boardcard" id="step-board" aria-label="board">
+      <div class="boardbar">
+        <button type="button" id="best-undo" hidden data-i18n="sim.ui.best.undo">Undo</button>
+      </div>
+      <div class="boardrow">
+        <div class="boardwrap"><div class="board" id="board"></div></div>
+        <div class="boardside">
+          <div class="legend">
+            <span class="lg opp"><i></i><span data-i18n="sim.ui.lg.opp">Opponent</span> <b id="cnt-opp">0</b></span>
+            <span class="lg me"><i></i><span data-i18n="sim.ui.lg.me">You</span> <b id="cnt-me">0</b></span>
+          </div>
+          <div class="selected"><small data-i18n="sim.ui.sel">Selected</small><b id="sel-name"></b></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card tabs" id="tabs">
+      <div class="tabbar" id="tabbar" role="tablist">
+        <button type="button" role="tab" data-tab="weak" class="on" data-i18n="sim.ui.tab.weak">Weaknesses</button>
+        <button type="button" role="tab" data-tab="res" data-i18n="sim.ui.tab.res">Result details</button>
+        <button type="button" role="tab" data-tab="pos" data-i18n="sim.ui.tab.pos">Best position</button>
+      </div>
+      <div class="pane" id="pane-pos" role="tabpanel" hidden>
+        <p class="msg dim" id="pos-empty" data-i18n="sim.ui.pos.empty"></p>
+        <div class="callout" id="pos-hopeless" hidden>
+          <b data-i18n="sim.ui.pos.hopeless.title">No position solves this fight</b>
+          <p data-i18n="sim.ui.pos.hopeless.body"></p>
+          <button type="button" class="primary" id="pos-to-weak" data-i18n="sim.ui.pos.hopeless.cta">See the weaknesses</button>
+        </div>
+        <div class="positions" id="positions" hidden>
+          <h3 id="h-pos" data-i18n="sim.ui.pos.title">Positions to compare</h3>
+          <p class="hint" id="pos-sub"></p>
+          <div class="poscards" id="pos-cards"></div>
+        </div>
+      </div>
+      <div class="pane" id="pane-res" role="tabpanel" hidden>
+        <p class="msg dim" id="res-empty" data-i18n="sim.ui.tab.resEmpty"></p>
+        <div id="out-detail" hidden>
+          <div id="range-out" hidden>
+            <p class="rline" id="r-wins"></p>
+            <p class="rline" id="r-worst"></p>
+            <div id="r-blocks-wrap" hidden>
+              <h3 data-i18n="sim.ui.range.blocks">Where you lose most</h3>
+              <div class="blocks" id="r-blocks"></div>
+            </div>
+            <h3 data-i18n="sim.ui.range.hardest">Hardest matchups</h3>
+            <div id="r-hard"></div>
+          </div>
+          <h3 data-i18n="sim.ui.perPk">Your Pokémon in the fight</h3>
+          <div class="stats" id="per-pk"></div>
+        </div>
+      </div>
+      <div class="pane" id="weak" role="tabpanel">
+        <p class="hint" data-i18n="sim.ui.weak.sub"></p>
+        <p class="msg dim" id="weak-empty" data-i18n="sim.ui.weak.empty"></p>
+        <div class="weakgrid" id="weak-body" hidden>
+          <div><h3 data-i18n="sim.ui.weak.threats">What hurts your team</h3><div id="w-threats"></div></div>
+          <div><h3 data-i18n="sim.ui.weak.holds">How each of yours holds up</h3><div id="w-holds"></div></div>
+          <div><h3 data-i18n="sim.ui.weak.cover">Can you hurt them?</h3><div id="w-cover"></div></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="card side side-r" id="step-opp" aria-labelledby="h-board">
+    <div class="sidehead">
+      <small data-i18n="sim.ui.stepLabel.2">Step 2</small>
+      <h2 id="h-board" data-i18n="sim.ui.opp">Opponent</h2>
+    </div>
+    <p class="lockmsg" hidden></p>
+    <div class="seg modeseg" id="mode" role="group">
+      <button type="button" data-mode="one" class="on" data-i18n="sim.ui.mode.one">One opponent</button>
+      <button type="button" data-mode="range" data-i18n="sim.ui.mode.range">Ranking range</button>
+    </div>
+    <div id="range-box" hidden>
+      <div class="row">
+        <label class="label" for="r-from" data-i18n="sim.ui.range.from">From #</label>
+        <input type="number" id="r-from" min="1" max="1000" value="1" inputmode="numeric">
+        <label class="label" for="r-to" data-i18n="sim.ui.range.to">To #</label>
+        <input type="number" id="r-to" min="1" max="1000" value="100" inputmode="numeric">
+      </div>
+      <p class="hint" data-i18n="sim.ui.range.hint"></p>
+      <p class="msg dim" id="r-count" role="status"></p>
+    </div>
+    <div id="one-box">
+      <div class="combo">
+        <input type="text" id="opp-search" role="combobox" aria-expanded="false" aria-controls="opp-list" autocomplete="off" spellcheck="false" maxlength="30" data-i18n-placeholder="sim.ui.oppSearch">
+        <ul id="opp-list" role="listbox" hidden></ul>
+      </div>
+      <div class="oppbar" id="opp-bar" hidden>
+        <span class="oppname" id="opp-name"></span>
+        <span class="tag" id="opp-tag"></span>
+        <button type="button" id="opp-read" data-i18n="sim.ui.readExact">Read exact team</button>
+      </div>
+      <p class="msg" id="opp-msg" role="status"></p>
+      <div class="team" id="opp-team"></div>
+      <button type="button" class="linkbtn" id="opp-change" hidden data-i18n="sim.ui.changeOpp">Change trainer</button>
+    </div>
+  </section>
+</main>
+
+<dialog id="rules" aria-labelledby="rules-title">
+  <div class="dlghead"><h2 id="rules-title" data-i18n="sim.rules.title">How a PvP fight works</h2><button type="button" class="dlgx" id="rules-close" data-i18n="sim.rules.close">Close</button></div>
+  <p class="hint" data-i18n="sim.rules.sub"></p>
+  <div id="rules-body"></div>
+</dialog>
+
+<dialog id="paste" aria-labelledby="paste-title">
+  <div class="dlghead"><h2 id="paste-title" data-i18n="sim.paste.title">Load a fight from the tracker</h2><button type="button" class="dlgx" id="paste-close" data-i18n="sim.paste.close">Close</button></div>
+  <p class="hint" data-i18n="sim.paste.hint"></p>
+  <textarea id="paste-text" rows="6" maxlength="20000" spellcheck="false" data-i18n-placeholder="sim.paste.ph"></textarea>
+  <div class="row"><button type="button" class="primary" id="paste-load" data-i18n="sim.paste.load">Load fight</button></div>
+  <p class="msg" id="paste-msg" role="status"></p>
+  <p class="hint" data-i18n="sim.paste.note"></p>
+</dialog>
+
+<footer class="foot"><img class="brandlogo" src="brand.png" alt="" width="18" height="18"><b data-i18n="sim.ui.brand">PokeIdle Multi</b><span data-i18n="sim.ui.brandNote"></span></footer>
+
+<script src="/shared/i18n/core.js"></script>
+<script src="/shared/i18n/areas/simulator.js"></script>
+<script src="/shared/ui-i18n.js"></script>
+<script src="../catalogo/especies.js"></script>
+<script src="../catalogo/sprites.js"></script>
+<script src="../catalogo/pve-power.js"></script>
+<script src="../catalogo/passivas.js"></script>
+<script src="../js/tabuleiro.js"></script>
+<script src="../js/melhor-posicao.js"></script>
+<script src="../js/fraquezas.js"></script>
+<script src="passives.js"></script>
+<script src="units.js"></script>
+<script src="tutorial.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

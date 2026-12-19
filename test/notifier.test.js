@@ -145,7 +145,7 @@ app.whenReady().then(async () => {
     check(r.rejected.length === 0 && r.model.telegram.tokenSet && r.model.discord.webhookSet, 'saving valid data');
     check(!JSON.stringify(r.model).includes(TOKEN) && !JSON.stringify(r.model).includes('webhooks/'), 'the model for the window never carries a secret');
     check(store.peek().telegram.token.startsWith('enc:') && !JSON.stringify(store.peek()).includes(TOKEN) && !JSON.stringify(store.peek()).includes(HOOK), 'secrets are sealed in the stored config');
-    check(r.model.accounts.length === 2 && r.model.eventTypes.join() === 'shiny,capture,offline,supplies,level,energy,daily,stall', 'the model lists the accounts and the events that have a source');
+    check(r.model.accounts.length === 2 && r.model.eventTypes.join() === 'shiny,capture,offline,supplies,level,energy,daily,stall,chest', 'the model lists the accounts and the events that have a source');
     r = n.update({ telegram: { token: '', chatId: '987654321' } });
     check(r.model.telegram.tokenSet && r.model.telegram.on, 'an empty secret keeps the saved one');
     r = n.update({ telegram: { token: 'not-a-token' }, ntfy: { topic: 'a b' } });
