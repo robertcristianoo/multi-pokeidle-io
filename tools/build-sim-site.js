@@ -82,7 +82,7 @@ function build({ out = path.join(ROOT, 'site', 'dist'), data = null, api = '' } 
   fs.copyFileSync(picked.file, path.join(sim, 'adversarios.json'));
 
   // the site root sends visitors to the simulator; .nojekyll keeps GitHub Pages from reprocessing the files
-  write(path.join(out, 'index.html'), '<!doctype html><meta charset="utf-8"><title>PokeIdle tools</title><meta http-equiv="refresh" content="0; url=simulador/"><a href="simulador/">simulador</a>\n');
+  write(path.join(out, 'index.html'), '<!doctype html><meta charset="utf-8"><title>PokeIdle tools</title><meta http-equiv="refresh" content="0; url=simulador/"><a href="simulador/">Simulator</a>\n');
   write(path.join(out, '.nojekyll'), '');
   return { out, simulator: sim, data: picked };
 }

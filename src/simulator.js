@@ -243,7 +243,7 @@ function createSimulator({
   ipcMain.handle('sim:read-exact', async (e, nick) => (fromWindow(e) ? { status: await readExact(String(nick ?? '').trim().slice(0, 30)) } : null));
   ipcMain.handle('sim:paste', (e, text) => (fromWindow(e) ? pasteMatch(String(text ?? '')) : null));
   ipcMain.handle('sim:status', (e) => (fromWindow(e) ? { accounts: readers().length, exactPlayers: store.size() } : null));
-  const offLang = onLangChange(() => { if (win && !win.isDestroyed()) win.loadURL(pageUrl()).catch(() => {}); });
+  const offLang = onLangChange(() => { if (win && !win.isDestroyed()) { win.setTitle(t('sim.win.title')); win.loadURL(pageUrl()).catch(() => {}); } });
   let origin = '';
   const pageUrl = () => `${origin}${START_PAGE}?lang=${getLang()}`;
 
