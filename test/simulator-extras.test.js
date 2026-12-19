@@ -51,7 +51,10 @@ app.whenReady().then(async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = fakeTracker;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pksimx-'));
+  const calls = [];
   const sim = createSimulator({
+    openCafe: () => calls.push('cafe'),
+    setLang: (code) => calls.push('lang:' + code),
     getSlots: () => [],
     store: createProfileStore({ file: path.join(dir, 'profiles.json') }),
     sampleFile: path.join(dir, 'sample.json'),
@@ -63,6 +66,15 @@ app.whenReady().then(async () => {
     const run = (code) => win.webContents.executeJavaScript(code);
     check(await waitFor(() => run('!!window.SimPassives && !!document.getElementById("rules")'), 8000), 'the page has the passives and the two dialogs');
     await run('window.SimTutorial.close()'); // the first-visit tour is not what is tested here
+
+    // the language flags and the Cafézin button of the header
+    check((await run('document.querySelectorAll("#langs button[data-lang]").length')) === 3, 'the header has the three language flags');
+    check((await run('document.querySelector("#langs button[aria-pressed=true]").dataset.lang')) === (await run('window.lang')), 'the flag of the current language is marked as pressed');
+    await run('document.querySelector("#langs button[data-lang=es]").click()');
+    check(await waitFor(() => calls.includes('lang:es'), 4000), 'a flag asks the app to change its language');
+    check((await run('document.getElementById("cafe-btn").hidden')) === false, 'inside the deck the Cafézin button is shown');
+    await run('document.getElementById("cafe-btn").click()');
+    check(await waitFor(() => calls.includes('cafe'), 4000), 'the Cafézin button opens the PIX window of the deck');
 
     // rules: ten sections and the 18 passives, then closed again
     await run('document.getElementById("rules-btn").click()');

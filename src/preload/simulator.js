@@ -6,4 +6,6 @@ contextBridge.exposeInMainWorld('sim', {
   readExact: (nick) => ipcRenderer.invoke('sim:read-exact', String(nick ?? '')),
   paste: (text) => ipcRenderer.invoke('sim:paste', String(text ?? '').slice(0, 20000)),
   status: () => ipcRenderer.invoke('sim:status'),
+  cafe: () => ipcRenderer.invoke('sim:cafe'),
+  setLang: (code) => ipcRenderer.invoke('sim:set-lang', String(code ?? '')),
 });

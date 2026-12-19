@@ -64,7 +64,8 @@ app.whenReady().then(async () => {
   const ev = (code) => win.webContents.executeJavaScript(code);
   await win.loadURL(`http://127.0.0.1:${server.address().port}${PREFIX}/simulador/`);
   check(await waitFor(() => ev('!!window.sim && document.querySelectorAll("#board .cell").length > 20'), 10000), 'the page loads under the sub-path with the board drawn');
-  check((await ev('document.getElementById("lang").value')) === 'en' || (await ev('document.documentElement.lang')) !== '', 'the language picker is there');
+  check((await ev('document.querySelectorAll("#langs button[data-lang]").length')) === 3, 'the three language flags are there');
+  check((await ev('document.getElementById("cafe-btn").hidden')) === true, 'the Cafézin button stays hidden on the web page');
   check(await ev('getComputedStyle(document.getElementById("opp-read")).display === "none" && getComputedStyle(document.getElementById("paste-btn")).display === "none"'), 'the controls that need the game (exact reading, paste a fight) are hidden');
   check(await ev('window.sim.readExact("x").then((r) => r.status === "offline")'), 'an exact reading is never available in a browser');
   check(await ev('window.sim.lookup("zzz-not-a-player").then((r) => !r.ok && r.error === "notfound")'), 'a player outside the published reading is "not found"');

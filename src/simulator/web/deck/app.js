@@ -390,6 +390,7 @@
   function setOut(hidden) {
     $('#out').hidden = hidden;
     $('#hero-empty').hidden = !hidden;
+    if (hidden) $('#est-note').hidden = true;
     $('#out-detail').hidden = hidden;
     $('#res-empty').hidden = !hidden;
     stepper();
@@ -1187,6 +1188,16 @@
     $('#board').setAttribute('aria-label', t('sim.ui.board'));
     $('#precision').setAttribute('aria-label', t('sim.ui.precision'));
     for (const [id, key] of [['#paste-btn', 'sim.paste.btn'], ['#rules-btn', 'sim.rules.btn'], ['#help', 'sim.ui.help']]) $(id).setAttribute('aria-label', t(key));
+    // language flags: inside the deck the app changes its language; on the web page lang-switch.js reloads it
+    for (const b of $('#langs').children) {
+      b.setAttribute('aria-pressed', String(b.dataset.lang === window.lang));
+      b.addEventListener('click', () => { if (window.sim && window.sim.setLang) window.sim.setLang(b.dataset.lang); });
+    }
+    // the Cafézin window only exists inside the deck
+    if (window.sim && window.sim.cafe) {
+      $('#cafe-btn').hidden = false;
+      $('#cafe-btn').addEventListener('click', () => window.sim.cafe());
+    }
     $('#st-1').addEventListener('click', () => $('#mine-nick').focus());
     $('#st-2').addEventListener('click', () => { if (S.mode === 'one') $('#opp-search').focus(); else $('#r-from').focus(); });
     $('#st-3').addEventListener('click', () => $('#simulate').focus());

@@ -64,7 +64,6 @@ function build({ out = path.join(ROOT, 'site', 'dist'), data = null, api = '' } 
   html = must(html, '../catalogo/', 'catalogo/', 'catalog paths');
   html = must(html, '../js/', 'js/', 'engine paths');
   html = must(html, '<link rel="stylesheet" href="deck.css">', '<link rel="stylesheet" href="deck.css">\n<link rel="stylesheet" href="web.css">', 'styles');
-  html = must(html, '<span class="pill" id="data-at" hidden></span>', '<span class="pill" id="data-at" hidden></span>\n    <select id="lang" data-i18n-title="sim.web.lang"><option value="en">English</option><option value="pt-BR">Português</option><option value="es">Español</option></select>', 'language picker');
   html = must(html, '</header>', '</header>\n<p class="webnote" data-i18n-html="sim.web.note"></p>', 'web note');
   html = must(html, '<script src="app.js"></script>', '<script src="config.js"></script>\n<script src="web-sim.js"></script>\n<script src="app.js"></script>\n<script src="lang-switch.js"></script>', 'page scripts');
   if (api) {

@@ -6,6 +6,9 @@
 })(typeof self !== 'undefined' ? self : this, {
   en: {
     'sim.ui.pos.title': 'Positions to compare',
+    'sim.ui.lang': 'Language',
+    'sim.ui.cafe': '☕ Cafézin',
+    'sim.ui.cafe.tip': 'Buy me a cafézin: support the project with a PIX payment (optional)',
     'sim.ui.stepLabel.1': 'Step 1',
     'sim.ui.stepLabel.2': 'Step 2',
     'sim.ui.win.label': 'Chance to win',
@@ -245,6 +248,9 @@
   },
   'pt-BR': {
     'sim.ui.pos.title': 'Posições para comparar',
+    'sim.ui.lang': 'Idioma',
+    'sim.ui.cafe': '☕ Cafézin',
+    'sim.ui.cafe.tip': 'Pague-me um cafézin: apoie o projeto com um PIX (opcional)',
     'sim.ui.stepLabel.1': 'Etapa 1',
     'sim.ui.stepLabel.2': 'Etapa 2',
     'sim.ui.win.label': 'Chance de vitória',
@@ -484,6 +490,9 @@
   },
   es: {
     'sim.ui.pos.title': 'Posiciones para comparar',
+    'sim.ui.lang': 'Idioma',
+    'sim.ui.cafe': '☕ Cafézin',
+    'sim.ui.cafe.tip': 'Págame un cafézin: apoya el proyecto con un PIX (opcional)',
     'sim.ui.stepLabel.1': 'Paso 1',
     'sim.ui.stepLabel.2': 'Paso 2',
     'sim.ui.win.label': 'Probabilidad de victoria',

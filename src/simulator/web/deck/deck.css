@@ -293,3 +293,38 @@ button.icon:hover { color: var(--text); }
   .boardrow { flex-direction: column; align-items: stretch; }
   .boardrow .boardwrap { align-self: center; }
 }
+
+/* ---------- final polish: type scale, the board centered in its card, the flags and the Cafézin button ---------- */
+.langs { display: flex; gap: 6px; }
+.flag { width: 38px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); opacity: .6; }
+.flag svg { border-radius: 2px; display: block; }
+.flag:hover { opacity: 1; }
+.flag[aria-pressed="true"] { opacity: 1; border-color: var(--green); box-shadow: 0 0 0 1px var(--green) inset; }
+.cafe { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--violet); background: var(--violet-soft); color: var(--text); font-weight: 600; white-space: nowrap; }
+.cafe:hover { background: var(--violet); }
+.topright { gap: 10px; }
+
+.sidehead h2 { font-size: 18px; letter-spacing: .6px; }
+.sidehead small, .eyebrow, .selected small { font-size: 11px; }
+.side .pkname { font-size: 14.5px; }
+.side .pkmeta { font-size: 12px; }
+.side .pk { min-height: 96px; }
+.pklvl { font-size: 13px; }
+.side form.row { margin-top: 2px; }
+.side #mine-read { margin-top: 0; }
+.side .msg { margin: 0; font-size: 12.5px; }
+
+.herotop { grid-template-columns: 260px minmax(0, 1fr); }
+.herol .bigsub { font-size: 13px; }
+.herol .muted { font-size: 12px; white-space: nowrap; }
+.hero .note { margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; background: #fcd34d0f; border: 1px solid #fcd34d26; font-size: 12.5px; text-align: left; }
+.herobtns { margin-top: 14px; }
+
+.boardcard { padding: 14px 18px 18px; }
+.boardbar { justify-content: center; margin-bottom: 12px; }
+.boardrow { justify-content: center; align-items: center; gap: 32px; }
+.boardrow .boardwrap { flex: none; width: 280px; margin: 0; }
+.boardside { flex: 0 1 360px; align-self: center; gap: 12px; }
+.boardside .boardhint { font-size: 12.5px; }
+.selected b { font-size: 15px; }
+.tabbar button { font-size: 13.5px; }
