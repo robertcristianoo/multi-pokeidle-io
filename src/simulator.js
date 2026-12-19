@@ -1,0 +1,304 @@
+// PvP simulator window. The simulator itself is a static web app written by briaoAle (MIT, see THIRD-PARTY-NOTICES.md)
+// and kept untouched under src/simulator/web/. It needs a real origin (fetch of the opponent data, Web Workers), which
+// file:// does not give, so this module serves that folder on 127.0.0.1 with an ephemeral port and opens it in a window.
+// Nothing here talks to the game or to any account: the page only reads the files served from the app folder.
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const { app, BrowserWindow, ipcMain } = require('electron');
+const { t, getLang, onChange: onLangChange } = require('./i18n');
+const tracker = require('./simulator/tracker');
+const profiles = require('./simulator/profiles');
+const matchPaste = require('./simulator/match');
+
+const WEB_DIR = path.join(__dirname, 'simulator', 'web');
+const START_PAGE = '/deck/';
+// the deck's own translation files, shared with the pages in src/ui (only these are reachable from the simulator origin)
+const SHARED = { '/shared/i18n/': path.join(__dirname, 'i18n') };
+const SHARED_FILES = { '/shared/ui-i18n.js': path.join(__dirname, 'ui', 'i18n.js') };
+const OPPONENTS_ROUTE = '/simulador/adversarios.json';
+const MAX_AGE_MS = 60 * 60 * 1000; // the tracker is read again when the saved reading is older than this
+const REFRESH_TIMEOUT_MS = 20 * 60 * 1000; // hard cap on one reading of the tracker (the collector stops by itself earlier)
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+};
+
+// Maps a request path to a file inside WEB_DIR, or null when it escapes the folder or is not a regular file.
+function resolveFile(urlPath, root = WEB_DIR) {
+  let rel;
+  try {
+    rel = decodeURIComponent(urlPath.split('?')[0]);
+  } catch {
+    return null;
+  }
+  if (rel.includes('\0')) return null;
+  if (rel.endsWith('/')) rel += 'index.html';
+  const file = path.resolve(root, '.' + rel);
+  if (file !== root && !file.startsWith(root + path.sep)) return null;
+  try {
+    return fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+// `overrides` maps a path to a function that returns the body (a Buffer) or null to fall back to the file on disk.
+// `shared` maps URL prefixes to folders and `sharedFiles` single paths to files, both read-only and JavaScript only.
+function createStaticServer(root = WEB_DIR, overrides = {}, { shared = {}, sharedFiles = {} } = {}) {
+  const server = http.createServer((req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { Allow: 'GET, HEAD' }).end();
+      return;
+    }
+    const over = overrides[(req.url || '/').split('?')[0]]?.();
+    if (over) {
+      res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-cache' });
+      res.end(req.method === 'HEAD' ? undefined : over);
+      return;
+    }
+    const urlPath = (req.url || '/').split('?')[0];
+    let file = null;
+    if (sharedFiles[urlPath]) file = sharedFiles[urlPath];
+    else {
+      const prefix = Object.keys(shared).find((p) => urlPath.startsWith(p));
+      file = prefix ? resolveFile('/' + urlPath.slice(prefix.length), shared[prefix]) : resolveFile(req.url || '/', root);
+      if (prefix && file && path.extname(file) !== '.js') file = null;
+    }
+    if (!file) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    if (req.method === 'HEAD') res.end();
+    else fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  });
+  let starting = null;
+  return {
+    // resolves with the origin ("http://127.0.0.1:PORT"); starts only once
+    start() {
+      starting ??= new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`));
+      });
+      return starting;
+    },
+    close() {
+      server.close();
+      starting = null;
+    },
+  };
+}
+
+// The opponent teams: the last reading of the tracker, kept in the user data folder. Without one (first run, or the tracker is
+// unreachable) the page falls back to the snapshot that ships with the app.
+// `collect` reads the tracker (injectable for tests); `limit` is how many of the top players are read.
+function createOpponents({ file, fetchFn = fetch, catalog = null, store = null, now = () => Date.now(), limit = tracker.DEFAULT_LIMIT, collect = tracker.collectTop }) {
+  let cache = null;
+  let pending = null;
+  const load = () => {
+    if (cache) return cache;
+    try {
+      const raw = fs.readFileSync(file);
+      const j = JSON.parse(raw.toString('utf8'));
+      if (Array.isArray(j.jogadores) && j.jogadores.length) cache = { body: raw, reading: j, at: Date.parse(j.lidoEm) || 0 };
+    } catch { /* no saved reading */ }
+    return cache;
+  };
+  return {
+    // the reading with the exact teams laid over it (just the reading when there are none)
+    body: () => {
+      const c = load();
+      if (!c) return null;
+      return store && store.size() ? Buffer.from(JSON.stringify(store.merge(c.reading))) : c.body;
+    },
+    // the players still worth reading from the game, most important first
+    wanted: () => (load() && store ? store.needsRead(store.merge(load().reading)) : []),
+    stale: () => !load() || now() - load().at > MAX_AGE_MS,
+    // one reading at a time; resolves true when a new reading was saved
+    refresh() {
+      pending ??= (async () => {
+        try {
+          const current = load();
+          const out = await collect({ fetchFn, catalog: (catalog ??= tracker.loadCatalog()), limit, signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS) });
+          if (out.jogadores.length < 20) return false; // a tracker answering with almost nothing is not a reading
+          // a reading cut short (the tracker kept asking to slow down, or the time ran out) does not replace a longer one
+          if (out.parcial) console.warn(`simulator: tracker reading stopped early (${out.motivo}) with ${out.jogadores.length} players`);
+          if (out.parcial && current && current.reading.jogadores.length > out.jogadores.length) return false;
+          const raw = Buffer.from(JSON.stringify(out));
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, raw);
+          cache = { body: raw, reading: out, at: Date.parse(out.lidoEm) };
+          return true;
+        } catch (err) {
+          console.error('simulator: could not read the tracker:', err.message);
+          return false;
+        } finally {
+          pending = null;
+        }
+      })();
+      return pending;
+    },
+  };
+}
+
+// `getSlots` returns the open accounts (their game pages carry the profile reader, src/preload/simulator-frame.js).
+function createSimulator({
+  mainWin = null,
+  getSlots = () => [],
+  sendLog = () => {},
+  store = profiles.createProfileStore({ file: path.join(app.getPath('userData'), 'simulator-profiles.json') }),
+  // the last profile exactly as the game sent it, to check the field names against a real answer
+  sampleFile = path.join(app.getPath('userData'), 'simulator-profile-sample.json'),
+  opponents = createOpponents({ file: path.join(app.getPath('userData'), 'simulator-opponents.json'), store }),
+} = {}) {
+  const web = createStaticServer(WEB_DIR, { [OPPONENTS_ROUTE]: () => opponents.body() }, { shared: SHARED, sharedFiles: SHARED_FILES });
+  const framePath = path.join(__dirname, 'preload', 'simulator-frame.js');
+  let win = null;
+  let catalog = null;
+  const readers = () => getSlots().filter((s) => s?.view?.webContents && !s.view.webContents.isDestroyed());
+  const call = (wc, code) => wc.executeJavaScript(code).catch(() => null);
+
+  // Takes the profiles the open accounts have received (the player opening someone in the game, or a request below) into the store.
+  async function ingest() {
+    let saved = 0;
+    for (const s of readers()) {
+      const rows = await call(s.view.webContents, 'window.__pkSimProfiles ? window.__pkSimProfiles.drain() : []');
+      for (const r of Array.isArray(rows) ? rows : []) {
+        const entries = profiles.fromProfile((catalog ??= tracker.loadCatalog()), r.team);
+        try { fs.writeFileSync(sampleFile, JSON.stringify({ nick: r.nick, at: r.at, team: r.team })); } catch { /* only a debugging aid */ }
+        if (entries.length && store.put(r.nick, entries, r.at)) {
+          saved++;
+          sendLog({ kind: 'load', level: 'info', text: t('sim.log.profile', { nick: r.nick, n: entries.length }) });
+        }
+      }
+    }
+    if (saved) store.flush();
+    return saved;
+  }
+
+  // Asks the game, through one open account, for the profile of `nick` and waits for the answer. Resolves with the status:
+  // 'ok' (stored), 'wait' (asked too soon), 'backoff', 'offline' (no account connected) or 'timeout'.
+  async function readExact(nick, { waitMs = 25000, pollMs = 500 } = {}) {
+    const before = store.get(nick)?.at ?? 0;
+    let status = 'offline';
+    for (const s of readers()) {
+      status = (await call(s.view.webContents, `window.__pkSimProfiles ? window.__pkSimProfiles.request(${JSON.stringify(String(nick))}) : 'offline'`)) ?? 'offline';
+      if (status === 'sent') break;
+    }
+    if (status !== 'sent') return status;
+    for (let waited = 0; waited < waitMs; waited += pollMs) {
+      await new Promise((r) => setTimeout(r, pollMs));
+      await ingest();
+      if ((store.get(nick)?.at ?? 0) > before) return 'ok';
+    }
+    return 'timeout';
+  }
+
+  // The team of any player: the exact one when it was read from the game, else the tracker's estimate of their latest match.
+  async function lookup(nick) {
+    const n = String(nick ?? '').trim();
+    if (!n || n.length > 30) return { ok: false, error: 'nick' };
+    const rec = store.get(n);
+    const exact = rec && { ok: true, nick: rec.nick, source: 'exact', at: rec.at, entries: rec.entries };
+    try {
+      const entries = await tracker.collectPlayer({ catalog: (catalog ??= tracker.loadCatalog()), nick: n, signal: AbortSignal.timeout(rec ? 8000 : 20000) });
+      // a saved exact team is kept while the tracker still shows the same species; a different team makes it out of date
+      const kinds = (list) => list.map((e) => e.especie).sort((a, b) => a - b).join(',');
+      if (exact && (!entries || kinds(entries) === kinds(rec.entries))) return exact;
+      return entries ? { ok: true, nick: n, source: 'estimated', at: Date.now(), entries, stale: !!rec } : { ok: false, error: 'notfound' };
+    } catch (err) {
+      if (exact) return exact; // offline: the saved reading is still the best data there is
+      return { ok: false, error: /HTTP 404/.test(err.message) ? 'notfound' : 'network' };
+    }
+  }
+
+  // a fight pasted from the tracker: both teams of the match; a side with a saved exact reading of the same species uses that reading
+  async function pasteMatch(text) {
+    const q = matchPaste.parseInput(text);
+    if (!q) return { ok: false, error: 'input' };
+    try {
+      const m = await matchPaste.collectMatch({ catalog: (catalog ??= tracker.loadCatalog()), nick: q.nick, opponent: q.opponent, signal: AbortSignal.timeout(20000) });
+      if (!m) return { ok: false, error: 'notfound' };
+      const side = (s) => {
+        const rec = store.get(s.nick);
+        const kinds = (l) => l.map((e) => e.especie).sort((a, b) => a - b).join(',');
+        return rec && kinds(rec.entries) === kinds(s.entries) ? { nick: s.nick, source: 'exact', entries: rec.entries } : { nick: s.nick, source: 'estimated', entries: s.entries };
+      };
+      return { ok: true, em: m.em, venci: m.venci, duracaoMs: m.duracaoMs, mine: side(m.mine), opp: side(m.opp) };
+    } catch (err) {
+      return { ok: false, error: /HTTP 404/.test(err.message) ? 'notfound' : 'network' };
+    }
+  }
+
+  const fromWindow = (e) => !!win && !win.isDestroyed() && e.sender === win.webContents;
+  for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste']) ipcMain.removeHandler(ch);
+  ipcMain.handle('sim:lookup', (e, nick) => (fromWindow(e) ? lookup(nick) : null));
+  ipcMain.handle('sim:read-exact', async (e, nick) => (fromWindow(e) ? { status: await readExact(String(nick ?? '').trim().slice(0, 30)) } : null));
+  ipcMain.handle('sim:paste', (e, text) => (fromWindow(e) ? pasteMatch(String(text ?? '')) : null));
+  ipcMain.handle('sim:status', (e) => (fromWindow(e) ? { accounts: readers().length, exactPlayers: store.size() } : null));
+  const offLang = onLangChange(() => { if (win && !win.isDestroyed()) win.loadURL(pageUrl()).catch(() => {}); });
+  let origin = '';
+  const pageUrl = () => `${origin}${START_PAGE}?lang=${getLang()}`;
+
+  const timer = setInterval(() => { ingest().catch(() => {}); }, 4000);
+  timer.unref?.();
+
+  async function show() {
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+      return;
+    }
+    origin = await web.start();
+    // the window never waits for the tracker: it opens at once with the saved reading, and a stale one is read in the background
+    if (opponents.stale()) opponents.refresh();
+    win = new BrowserWindow({
+      width: 1400,
+      height: 900,
+      title: t('sim.win.title'),
+      autoHideMenuBar: true,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'preload', 'simulator.js') },
+    });
+    win.on('closed', () => { win = null; });
+    win.on('page-title-updated', (e) => e.preventDefault()); // keep the localized title, not the website's "Simulador · Tools"
+    // links to other sites (the page credits PokeAPI) open in the user's browser, never inside the app
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (/^https:\/\//.test(url)) require('electron').shell.openExternal(url);
+      return { action: 'deny' };
+    });
+    win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(origin)) e.preventDefault(); });
+    await win.loadURL(pageUrl());
+  }
+
+  return {
+    show,
+    opponents,
+    store,
+    ingest,
+    readExact,
+    win: () => win,
+    lookup,
+    close: () => { clearInterval(timer); offLang?.(); for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste']) ipcMain.removeHandler(ch); if (win && !win.isDestroyed()) win.close(); web.close(); },
+    mainWin,
+    // registers the profile reader before the account loads the game, like the other game-page readers
+    onSlotCreated(_id, view) {
+      const ses = view.webContents.session;
+      if (typeof ses.registerPreloadScript === 'function') {
+        if (!ses.getPreloadScripts().some((p) => p.filePath === framePath)) ses.registerPreloadScript({ type: 'frame', filePath: framePath });
+      } else {
+        ses.setPreloads([...new Set([...ses.getPreloads(), framePath])]);
+      }
+    },
+    onSlotRemoved() {},
+    flush: () => store.flush(),
+  };
+}
+
+module.exports = { createSimulator, createStaticServer, createOpponents, resolveFile, WEB_DIR };
