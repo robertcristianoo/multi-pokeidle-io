@@ -1,7 +1,7 @@
 // PvP simulator window, "Your team" column: the tracker's estimate when no account is open, the exact team read from the game when
 // one is (automatically on load, or with the retry button), a nick with no match, and two loads at once. The tracker is a fake
 // fetch and the game account a fake socket reader: no network and no real account.
-const { app, check, finish, waitFor, sleep } = require('./helpers');
+const { app, check, finish, waitFor, sleep, literal } = require('./helpers');
 require('../src/i18n').setLang('pt-BR'); // the texts checked here are in Portuguese
 const fs = require('fs');
 const os = require('os');
@@ -62,7 +62,7 @@ app.whenReady().then(async () => {
     const run = (code) => win.webContents.executeJavaScript(code);
     check(await waitFor(() => run('!!document.getElementById("mine-form") && !!window.sim && !!window.SimUnits'), 8000), 'the page is loaded with its bridge');
 
-    const send = (nick) => run(`(() => { document.getElementById('mine-nick').value = ${JSON.stringify(nick)}; document.getElementById('mine-form').requestSubmit(); })()`);
+    const send = (nick) => run(`(() => { document.getElementById('mine-nick').value = ${literal(nick)}; document.getElementById('mine-form').requestSubmit(); })()`);
     const retry = () => run('document.getElementById("mine-read").click()');
     const state = () => run(`(() => ({
       nick: document.querySelector('#mine-team .teamhead b')?.textContent ?? null,

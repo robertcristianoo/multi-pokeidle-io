@@ -38,4 +38,9 @@ const waitFor = async (fn, ms = 8000) => {
   return false;
 };
 
-module.exports = { app, sleep, check, finish, waitFor };
+// A value as a JavaScript literal that is safe to build into code run in a page (executeJavaScript): JSON, with the characters
+// that can end a script or a line written as escapes.
+const CHARS = { '<': '\\u003C', '>': '\\u003E', '/': '\\u002F', '\u2028': '\\u2028', '\u2029': '\\u2029' };
+const literal = (value) => JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (c) => CHARS[c]);
+
+module.exports = { app, sleep, check, finish, waitFor, literal };
