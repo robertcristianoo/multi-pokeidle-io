@@ -78,7 +78,10 @@ function createStaticServer(root = WEB_DIR, overrides = {}, { shared = {}, share
       res.writeHead(405, { Allow: 'GET, HEAD' }).end();
       return;
     }
-    const over = overrideBodies.get((req.url || '/').split('?')[0])?.();
+    // the body of the route being asked for, if it is one of the overrides (compared one by one: a request never picks a function by name)
+    const route = (req.url || '/').split('?')[0];
+    let over = null;
+    for (const [path_, body] of overrideBodies) if (path_ === route) { over = body(); break; }
     if (over) {
       res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-cache' });
       res.end(req.method === 'HEAD' ? undefined : over);
