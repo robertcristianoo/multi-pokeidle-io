@@ -78,6 +78,18 @@ app.whenReady().then(async () => {
     n = make({ ...full(), events: { stall: false } }, net);
     check((await n.emit({ type: 'stall', title: 'x' })).length === 0 && (await n.emit({ type: 'supplies', title: 'y' })).length === 3, 'a disabled event type is skipped, the others still go');
 
+    // ---- optional events (registered by a module that may or may not be installed) ----
+    net = fakeNet();
+    n = make({ ...full() }, net);
+    check((await n.emit({ type: 'extra-thing', title: 'z' })).length === 0 && !n.wants('extra-thing') && !n.model().eventTypes.includes('extra-thing'), 'an event nobody registered is ignored and not listed');
+    check(n.registerEvent('extra-thing', { name: () => 'Extra thing', desc: () => 'Something optional' }) === true, 'a module can register its event');
+    check(n.registerEvent('Bad Name!', { name: () => 'x', desc: () => 'x' }) === false && n.registerEvent('shiny', { name: () => 'x', desc: () => 'x' }) === false && n.registerEvent('ok-type', { name: 'x' }) === false, 'a bad name, a built-in name or missing texts are refused');
+    check(n.model().eventTypes.at(-1) === 'extra-thing' && n.model().eventLabels['extra-thing'].name === 'Extra thing' && n.model().eventLabels['extra-thing'].desc === 'Something optional', 'it is listed after the built-in ones, with its own texts');
+    check(n.wants('extra-thing') && (await n.emit({ type: 'extra-thing', title: 'z' })).length === 3, 'and it is sent once registered');
+    n.update({ events: { 'extra-thing': false } });
+    check(!n.wants('extra-thing') && (await n.emit({ type: 'extra-thing', title: 'z' })).length === 0 && n.model().events['extra-thing'] === false, 'it has its own switch');
+    check(N.sanitizeConfig({ events: { 'extra-thing': false, 'Not Valid': false, shiny: 'x' } }).events['extra-thing'] === false && !('Not Valid' in N.sanitizeConfig({ events: { 'Not Valid': false } }).events), 'a saved switch survives while the module is absent, a malformed key does not');
+
     net = fakeNet();
     n = make({ ...full(), mutedAccounts: [2] }, net);
     check((await n.emit({ type: 'stall', acc: 2, title: 'm' })).length === 0 && (await n.emit({ type: 'stall', acc: 3, title: 'm' })).length === 3, 'muted account is skipped, others go');

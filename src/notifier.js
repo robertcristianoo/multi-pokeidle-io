@@ -24,6 +24,10 @@ const DIGEST_MAX = 1440;
 const DEFAULT_DIGEST = 60;
 const DEFAULT_DAILY_HOUR = 21;
 const PROVIDERS = ['ntfy', 'telegram', 'discord'];
+// Optional events are registered at run time by modules that may or may not be installed (see registerEvent). Their names are
+// plain identifiers, so a saved switch for one can be kept even while its module is absent.
+const OPTIONAL_TYPE_RE = /^[a-z][a-z0-9-]{0,31}$/;
+const MAX_EVENT_KEYS = 40;
 
 const DEFAULT_NTFY_SERVER = 'https://ntfy.sh';
 const TIMEOUT_MS = 10000;
@@ -84,7 +88,13 @@ function sanitizeConfig(raw) {
   const tg = isObj(r.telegram) ? r.telegram : {};
   const dc = isObj(r.discord) ? r.discord : {};
   const events = { ...d.events };
-  if (isObj(r.events)) for (const e of EVENT_TYPES) if (typeof r.events[e] === 'boolean') events[e] = r.events[e];
+  if (isObj(r.events)) {
+    for (const e of EVENT_TYPES) if (typeof r.events[e] === 'boolean') events[e] = r.events[e];
+    // the switch of an optional event is kept even while its module is not loaded
+    for (const [k, v] of Object.entries(r.events)) {
+      if (typeof v === 'boolean' && !(k in events) && OPTIONAL_TYPE_RE.test(k) && Object.keys(events).length < MAX_EVENT_KEYS) events[k] = v;
+    }
+  }
   const muted = Array.isArray(r.mutedAccounts) ? r.mutedAccounts.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n < 1000) : [];
   return {
     enabled: r.enabled === true,
@@ -190,10 +200,20 @@ function createNotifier({
     }
   }
 
+  // Optional events: a module that is installed registers its own event (type, and functions that give its name and
+  // description in the current language). The window lists it after the built-in ones; without the module nothing shows.
+  const optional = new Map();
+  function registerEvent(type, { name, desc } = {}) {
+    if (typeof type !== 'string' || !OPTIONAL_TYPE_RE.test(type) || EVENT_TYPES.includes(type) || typeof name !== 'function' || typeof desc !== 'function') return false;
+    optional.set(type, { name, desc });
+    return true;
+  }
+  const known = (type) => EVENT_TYPES.includes(type) || optional.has(type);
+
   // True when a message of this type could go out right now: lets the app skip all parsing while it cannot.
   function wants(type) {
     const c = load();
-    return c.enabled && c.events[type] !== false && PROVIDERS.some((p) => c[p].on && isReady(p, c));
+    return known(type) && c.enabled && c.events[type] !== false && PROVIDERS.some((p) => c[p].on && isReady(p, c));
   }
   const digestMinutes = () => load().captureDigestMin;
   const settings = () => { const c = load(); return { levelGoal: c.levelGoal, ballsLowAt: c.ballsLowAt, energyLimit: c.energyLimit, dailyHour: c.dailyHour }; };
@@ -246,7 +266,7 @@ function createNotifier({
   async function emit(ev) {
     try {
       const cfg = load();
-      if (!cfg.enabled || !isObj(ev) || !EVENT_TYPES.includes(ev.type) || cfg.events[ev.type] === false) return [];
+      if (!cfg.enabled || !isObj(ev) || !known(ev.type) || cfg.events[ev.type] === false) return [];
       const acc = Number(ev.acc);
       if (Number.isInteger(acc) && cfg.mutedAccounts.includes(acc)) return [];
       const msg = { title: clip(ev.title, 250), text: clip(ev.text, MAX_TEXT) };
@@ -294,6 +314,7 @@ function createNotifier({
   }
 
   // ---- What the window sees: secrets never leave the main process (only "is it set"). ----
+  const safeText = (fn) => { try { return String(fn() ?? ''); } catch { return ''; } };
   function model() {
     const c = load();
     return {
@@ -310,7 +331,9 @@ function createNotifier({
       dailyHour: c.dailyHour,
       mutedAccounts: [...c.mutedAccounts],
       accounts: getAccounts().map((a) => ({ id: a.id, label: String(a.label ?? '') })),
-      eventTypes: UI_EVENTS,
+      eventTypes: [...UI_EVENTS, ...optional.keys()],
+      // texts of the optional events (the built-in ones are translated by the window itself)
+      eventLabels: Object.fromEntries([...optional].map(([type, e]) => [type, { name: clip(safeText(e.name), 80), desc: clip(safeText(e.desc), 300) }])),
     };
   }
 
@@ -390,7 +413,7 @@ function createNotifier({
   }
   onChange(() => { if (win && !win.isDestroyed()) win.setTitle(t('notifier.window')); });
 
-  return { emit, wants, digestMinutes, settings, test, detectTelegramChat, model, update, reset, show };
+  return { emit, wants, registerEvent, digestMinutes, settings, test, detectTelegramChat, model, update, reset, show };
 }
 
 module.exports = {
