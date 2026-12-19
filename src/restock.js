@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { app, BrowserWindow, ipcMain } = require('electron');
+const { isProblem } = require('./problem-text');
 const { t, getLang, loadPage, dicts } = require('./i18n');
 const accountNames = require('./account-names');
 const { createRestockLog } = require('./restock-log');
@@ -56,7 +57,7 @@ function frameDict() {
   return out;
 }
 
-module.exports = function init({ getSlots, sendLog }) {
+module.exports = function init({ getSlots, sendLog, onProblem = () => {} }) {
   const file = () => path.join(app.getPath('userData'), 'restock.json');
   const framePath = path.join(__dirname, 'preload', 'restock-frame.js');
   const windowPreload = path.join(__dirname, 'preload', 'restock-window.js');
@@ -101,9 +102,10 @@ module.exports = function init({ getSlots, sendLog }) {
         acc: `conta${id}`,
         kind: 'load',
         // o texto vem da página no idioma atual: as palavras de aviso valem para pt-BR, en e es
-        level: /recus|falh|pausa|mínimo|minimo|não|refus|fail|paus|minimum|couldn|did not|rechaz|fall|no pude|no respond/i.test(line) ? 'warn' : 'info',
+        level: isProblem(line) ? 'warn' : 'info',
         text: t('restock.log.line', { text: line }),
       });
+      if (isProblem(line)) onProblem({ source: 'restock', acc: id, text: line });
     }
     hist.append(id, lines.slice(i + 1));
     seen.set(id, lines[lines.length - 1]);

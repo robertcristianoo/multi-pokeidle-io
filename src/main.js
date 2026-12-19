@@ -14,7 +14,11 @@ const { createPower } = require('./power');
 const { createCaptureWatch } = require('./capture-watch');
 const { createSettings } = require('./settings');
 const { createCafe } = require('./cafe'); // "pague-me um café" (PIX)
+const { createSimulator } = require('./simulator'); // PvP simulator window
 const { createEnergy } = require('./energy'); // power usage estimate and history
+const { createNotifier } = require('./notifier'); // phone notifications (ntfy, Telegram, Discord)
+const { createGameEvents } = require('./notifier-events'); // shiny and capture events for the notifier
+const { createWatch } = require('./notifier-watch'); // account, supplies, level, energy and daily report for the notifier
 const { createDiscord } = require('./discord'); // Discord de cada conta (login, convite e tag IDLE)
 const { createConvite } = require('./convite'); // convite do Discord do jogo + tag IDLE
 const { createChromeExt } = require('./chrome-ext');
@@ -52,6 +56,12 @@ function sendLog(entry) {
   if (logBuffer.length > 2000) logBuffer.shift();
   if (logWin && !logWin.isDestroyed()) logWin.webContents.send('log', entry);
 }
+
+// Shows the toast and also sends the same event to the player's phone (when they set that up)
+const notifyAs = (type, accept = () => true) => (n) => {
+  toastsCtl?.show(n);
+  if (accept(n)) notifierCtl?.emit({ type, title: n.title, text: n.text });
+};
 
 function toggleLogWindow() {
   if (logWin && !logWin.isDestroyed()) {
@@ -216,7 +226,10 @@ let gamePatch = null; // marca a arte dos pokémon para o atalho da /hunt (src/g
 let license = null; // licença por máquina (src/license.js), lida antes de carregar os módulos
 let chromeExt = null; // extensões do Chromium por conta (src/chrome-ext.js)
 let cafeCtl = null; // janela do PIX (src/cafe.js)
+let simulatorCtl = null; // PvP simulator window (src/simulator.js)
 let energyCtl = null; // power usage monitor (src/energy.js)
+let notifierCtl = null; // phone notifications (src/notifier.js)
+let notifierWatch = null; // its account and routine watchers (src/notifier-watch.js)
 let discordCtl = null; // Discord por conta (src/discord.js)
 let conviteCtl = null; // janela de convite do Discord (src/convite.js)
 let settingsCtl = null; // modal de Configurações (src/settings.js)
@@ -397,15 +410,22 @@ function loadExtensions() {
   }
   // Auto-reposição (🛒): à parte, para um erro nela não derrubar as demais extensões
   try {
-    exts.push(require('./restock')({ getSlots: () => slots, sendLog }));
+    exts.push(require('./restock')({ getSlots: () => slots, sendLog, onProblem: (p) => notifierWatch?.problem(p) }));
   } catch (err) {
     console.error('falha ao carregar a auto-reposição:', err);
   }
   // Market repricer (📉): also separate, so an error in it cannot bring down the other extensions
   try {
-    exts.push(require('./repricer')({ getSlots: () => slots, sendLog }));
+    exts.push(require('./repricer')({ getSlots: () => slots, sendLog, onProblem: (p) => notifierWatch?.problem(p) }));
   } catch (err) {
     console.error('failed to load the market repricer:', err);
+  }
+  // PvP simulator (⚔): also separate; it keeps the exact opponent teams read from the game's profiles
+  try {
+    simulatorCtl = createSimulator({ getSlots: () => liveSlots(), sendLog, openCafe: () => cafeCtl?.show(), setLang: (code) => setLanguage(code), getAccountNick: (id) => accountNames.get(id) });
+    exts.push(simulatorCtl);
+  } catch (err) {
+    console.error('failed to load the PvP simulator:', err);
   }
   // Módulos adicionais (pasta ignorada pelo git; sem ela, nada é carregado)
   exts.push(...carregarExtras(montarHost()));
@@ -424,6 +444,7 @@ function montarHost() {
     mainWin: () => mainWin,
     config: { get: (chave) => loadConfig()[chave], set: (chave, valor) => saveConfig({ [chave]: valor }) },
     chromeExt,
+    notifier: { emit: (ev) => notifierCtl?.emit(ev) }, // phone notifications: { type: 'shiny' | 'capture' | 'sale' | ..., acc, title, text }
     capture: { add: (l) => (captureCtl ? captureCtl.addListener(l) : capturePendentes.push(l)) },
     gamePatch: { addPatch: (fn) => gamePatch?.addPatch(fn) },
     pageHooks: { add: (fn) => pageHooks.push(fn) },
@@ -707,6 +728,7 @@ function createWindow() {
       help: () => toggleHelp(),
       settings: () => settingsCtl?.show(),
       cafe: () => cafeCtl?.show(),
+      simulator: () => simulatorCtl?.show().catch((err) => console.error('failed to open the PvP simulator:', err)),
       convite: () => conviteCtl?.show(),
       ultra: () => ultraCtl?.toggle(),
       zoomIn: (id) => setSlotZoom(id, slotZoom(id) + ZOOM_STEP),
@@ -744,11 +766,43 @@ function createWindow() {
     mainWin,
     getSlots: () => liveSlots(),
     sendLog,
-    notify: (n) => toastsCtl?.show(n),
+    notify: notifyAs('stall'),
     store: { get: () => loadConfig().captureWatch !== false, set: (on) => saveConfig({ captureWatch: on }) },
   });
   capturePendentes.splice(0).forEach((l) => captureCtl.addListener(l));
   cafeCtl = createCafe({ mainWin });
+  notifierCtl = createNotifier({
+    mainWin,
+    store: { get: () => loadConfig().notifier ?? {}, set: (v) => saveConfig({ notifier: v }) },
+    // secrets are sealed with the OS keystore (Windows DPAPI) when it is available
+    codec: safeStorage.isEncryptionAvailable() ? { enc: (v) => safeStorage.encryptString(v).toString('base64'), dec: (v) => safeStorage.decryptString(Buffer.from(v, 'base64')) } : null,
+    getAccounts: () => slots.map((s) => ({ id: s.id, label: accountNames.label(s.id) })),
+    ipc: ipcMain,
+  });
+  // shiny and captures, read from the socket of each account (the same frames the capture watch already sees)
+  notifierWatch = createWatch({
+    emit: (ev) => notifierCtl.emit(ev),
+    wants: (type) => notifierCtl.wants(type),
+    settings: () => notifierCtl.settings(),
+    label: (id) => accountNames.label(id),
+    isLive: (id) => liveSlots().some((s) => s.id === id), // a turned-off account is not "offline"
+    energy: () => {
+      const m = energyCtl?.model();
+      return m ? { month: m.currentMonth, monthCost: m.totals.month.cost, priced: m.totals.month.priced, todayKwh: m.totals.today.kwh, todayCost: m.totals.today.cost, currency: m.settings.currency } : null;
+    },
+    state: { get: () => loadConfig().notifierState ?? {}, set: (v) => saveConfig({ notifierState: v }) }, // what was announced and the day's numbers, only on this PC
+    timers: !process.env.PKMULTI_TEST,
+  });
+  captureCtl.addListener(notifierWatch);
+  app.on('before-quit', () => notifierWatch?.save());
+  captureCtl.addListener(createGameEvents({
+    emit: (ev) => notifierCtl.emit(ev),
+    wants: (type) => notifierCtl.wants(type),
+    record: (id, r) => notifierWatch.record(id, r),
+    digestMinutes: () => notifierCtl.digestMinutes(),
+    label: (id) => accountNames.label(id),
+    timers: !process.env.PKMULTI_TEST,
+  }));
   energyCtl = createEnergy({ dataDir: app.getPath('userData') });
   if (!process.env.PKMULTI_TEST) energyCtl.start(); // keeps counting while the window is minimized
   app.on('before-quit', () => energyCtl?.stop());
@@ -771,7 +825,7 @@ function createWindow() {
       ...extrasToggles,
     },
     extensions: { state: () => chromeExt.state(), set: (ext, acc, on) => chromeExt.setEnabled(ext, acc, on) },
-    open: { redeemConfig: () => livesCtl?.showConfig(), redeemLog: () => livesCtl?.showLog(), logs: () => toggleLogWindow(), energy: () => energyCtl?.show() },
+    open: { redeemConfig: () => livesCtl?.showConfig(), redeemLog: () => livesCtl?.showLog(), logs: () => toggleLogWindow(), energy: () => energyCtl?.show(), notifier: () => notifierCtl?.show() },
   });
   for (const id of loadOrder(loadAccountCount())) createSlot(id);
   const lastFocus = slots.findIndex((x) => x.id === loadConfig().focusedId); // volta ao quadrante que estava em foco
@@ -783,6 +837,7 @@ function createWindow() {
     getLegacyAuto: () => loadConfig().points?.auto ?? null, // o resgate automático da versão anterior (migração única)
     userDataDir: app.getPath('userData'),
     notify: (n) => toastsCtl?.show(n),
+    notifyChest: (acc, m) => notifierCtl?.emit({ type: 'chest', acc, title: m.title, text: m.text }),
     maxAccounts: MAX_ACCOUNTS,
     timers: !process.env.PKMULTI_TEST,
   });

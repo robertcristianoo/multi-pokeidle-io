@@ -214,6 +214,7 @@ ${s.discord.hint}` : s.discord.hint);
     const bs = btn('', t('toolbar.split.tip', { max: a.max, count: a.count }), 'accounts', 'ic' + (a.count >= a.max ? ' on' : ''));
     bs.append(splitIcon());
     bar.append(bs);
+    bar.append(btn(t('toolbar.simulator'), t('toolbar.simulator.tip'), 'simulator'));
     bar.append(btn(t('toolbar.cafe'), t('toolbar.cafe.tip'), 'cafe'));
     // ULTRA: liga/desliga o modo ULTRA Economia do próprio jogo em todas as contas (Ctrl+U)
     bar.append(btn(a.ultra ? t('toolbar.ultra.on') : t('toolbar.ultra'), a.ultra ? t('toolbar.ultra.tip.on') : t('toolbar.ultra.tip.off'), 'ultra', a.ultra ? 'on' : ''));

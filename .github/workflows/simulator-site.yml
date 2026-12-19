@@ -1,0 +1,55 @@
+name: Simulator site
+
+# Publishes the web version of the PvP simulator on GitHub Pages (…/multi-pokeidle-io/simulador/). The ranking reading is refreshed
+# every six hours; when the tracker cannot be read, the snapshot bundled with the app is published instead.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/simulator/**'
+      - 'src/i18n/**'
+      - 'src/ui/i18n.js'
+      - 'site/**'
+      - 'tools/build-sim-site.js'
+      - 'tools/collect-sim-data.js'
+      - '.github/workflows/simulator-site.yml'
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: simulator-site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Read the ranking from the tracker
+        continue-on-error: true
+        run: node tools/collect-sim-data.js "$RUNNER_TEMP/adversarios.json"
+      - name: Build the site
+        run: |
+          if [ -f "$RUNNER_TEMP/adversarios.json" ]; then
+            node tools/build-sim-site.js --out site/dist --data "$RUNNER_TEMP/adversarios.json"
+          else
+            node tools/build-sim-site.js --out site/dist
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site/dist
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { app, BrowserWindow, ipcMain } = require('electron');
+const { isProblem } = require('./problem-text');
 const { t, loadPage, dicts } = require('./i18n');
 const accountNames = require('./account-names');
 const { createRestockLog } = require('./restock-log');
@@ -54,7 +55,7 @@ function frameDict() {
   return out;
 }
 
-module.exports = function init({ getSlots, sendLog }) {
+module.exports = function init({ getSlots, sendLog, onProblem = () => {} }) {
   const file = () => path.join(app.getPath('userData'), 'repricer.json');
   const framePath = path.join(__dirname, 'preload', 'repricer-frame.js');
   const windowPreload = path.join(__dirname, 'preload', 'repricer-window.js');
@@ -95,7 +96,9 @@ module.exports = function init({ getSlots, sendLog }) {
     const i = last === undefined ? -1 : lines.lastIndexOf(last);
     const fresh = lines.slice(i + 1);
     for (const line of fresh) {
-      sendLog({ acc: `conta${id}`, kind: 'load', level: 'info', text: t('repricer.log.line', { text: line }) });
+      const problem = isProblem(line);
+      sendLog({ acc: `conta${id}`, kind: 'load', level: problem ? 'warn' : 'info', text: t('repricer.log.line', { text: line }) });
+      if (problem) onProblem({ source: 'repricer', acc: id, text: line });
     }
     hist.append(id, fresh);
     seen.set(id, lines[lines.length - 1]);

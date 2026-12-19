@@ -20,6 +20,7 @@ const twitchLive = require('./twitch-live');
 const kickLive = require('./kick-live');
 const { TwitchWatcher, TWITCH_ENDPOINTS } = require('./twitch-watcher');
 const { KickWatcher, KICK_ENDPOINTS } = require('./kick-watcher');
+const { createChestWatcher, describe: describeChest } = require('./kick-chests');
 const { TwitchPubSub, TWITCH_PUBSUB_URL } = require('./twitch-pubsub');
 const R = require('../points/redeem');
 const { createGoogleLogin, sites: GOOGLE_SITES } = require('../google-login');
@@ -63,6 +64,7 @@ function createLives({
   getLegacyAuto = () => null, // o resgate automático da versão anterior (migração única)
   userDataDir,
   notify = () => {},
+  notifyChest = () => {}, // (acc, { title, text }): the phone notifier
   maxAccounts = 4,
   timers = true,
   deps = {},
@@ -701,6 +703,16 @@ function createLives({
     return (url, init) => ses.fetch(url, init);
   }
 
+  // Kick reward chests (Christmas, daily, weekly): only tells when one is ready; each account claims its own by hand.
+  const chestWatcher = createChestWatcher({
+    accounts: async () => Promise.all([...active].map(async (acc) => ({ acc, fetchFn: sessionFetch(acc) ?? ((...a) => fetch(...a)), token: await readKickToken(acc) }))),
+    onReady: (acc, chest) => {
+      const msg = describeChest(tag(acc), chest);
+      try { notify({ kind: 'info', title: msg.title, text: msg.text, ms: 8000 }); } catch {}
+      try { notifyChest(acc, msg); } catch {}
+    },
+  });
+
   async function updateKickWatchers() {
     for (const acc of active) {
       const channels = openOf('kick', acc);
@@ -921,6 +933,7 @@ function createLives({
     if (!liveChecking && Date.now() >= liveCheckAt) sleepless(checkLives());
     if (seconds % 30 === 10) for (const acc of active) sleepless(refreshBonus(acc));
     if (seconds % 30 === 15) sleepless(updateKickWatchers());
+    sleepless(chestWatcher.tick());
     if (!kickRedeeming && Date.now() >= kickRedeemAt && [...active].some((a) => rewardsOf(c, 'kick', a).length && openOf('kick', a).length)) sleepless(redeemKick());
     if (!twitchPointsBusy && Date.now() >= twitchPointsAt && [...active].some((a) => openOf('twitch', a).length)) sleepless(twitchPoints());
   }
