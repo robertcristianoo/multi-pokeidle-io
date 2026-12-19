@@ -81,6 +81,13 @@ app.whenReady().then(async () => {
     check((await run("['st-1', 'st-2', 'st-3'].map((id) => document.getElementById(id).className).join()")) === 'st done,st done,st now', 'the stepper marks your team and the opponent as done and the result as next');
     check((await run("document.querySelector('#st-1 em').textContent")).startsWith('Amy'), 'the first step shows the loaded team');
     check(await run("document.querySelectorAll('#opp-team .pk').length > 0"), 'the chosen opponent has its team listed in its column');
+    check(await run("document.querySelectorAll('#opp-team .pk .pktypes .tchip').length > 0 && !!document.querySelector('#opp-team .pk .pklvl')"), 'the team cards show the types and the level');
+    check(await run("document.getElementById('cnt-me').textContent === String(document.querySelectorAll('#mine-team .pk:not(.slot)').length) && document.getElementById('cnt-opp').textContent === String(document.querySelectorAll('#opp-team .pk').length)"), 'the board panel counts the Pokémon of each side');
+    check(await run("!document.getElementById('opp-change').hidden && !document.getElementById('step-opp').classList.contains('picking')"), 'with an opponent chosen the picker closes and Change trainer is offered');
+    await run("document.getElementById('opp-change').click()");
+    check(await run("document.getElementById('step-opp').classList.contains('picking') && !document.getElementById('opp-list').hidden && document.querySelectorAll('#opp-list li').length > 0"), 'Change trainer brings back the ranking list as the picker');
+    await run("document.getElementById('opp-search').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    check(await run("!document.getElementById('step-opp').classList.contains('picking')"), 'Esc leaves the picker and keeps the chosen opponent');
     const prec = await run("[...document.querySelectorAll('#precision button')].map((b) => b.querySelector('.pn').textContent + '|' + b.querySelector('.pm').textContent).join(';')");
     check(/500/.test(prec) && /5\.?000/.test(prec) && /4\.4/.test(prec) && /3\.1/.test(prec) && /1\.4/.test(prec), `the precision cards state the fights and the margin of error (${prec})`);
     // the tabs under the board switch the panes

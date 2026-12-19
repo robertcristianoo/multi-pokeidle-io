@@ -70,7 +70,7 @@ app.whenReady().then(async () => {
       msg: document.getElementById('mine-msg').textContent,
       readHidden: document.getElementById('mine-read').hidden,
       busy: document.getElementById('mine-load').disabled,
-      cards: document.querySelectorAll('#mine-team .pk').length,
+      cards: document.querySelectorAll('#mine-team .pk:not(.slot)').length,
     }))()`);
     const settled = (nick, tag) => waitFor(async () => { const s = await state(); return s.nick === nick && s.tag === tag && !s.busy; }, 8000);
 

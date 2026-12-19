@@ -55,7 +55,11 @@
   function renderMine() {
     const box = $('#mine-team');
     box.replaceChildren();
-    if (!S.mine) return box.append(el('p', 'empty', t('sim.ui.empty')));
+    if (!S.mine) {
+      box.append(el('p', 'empty', t('sim.ui.empty')));
+      for (let i = 0; i < 5; i++) { const s = el('div', 'pk slot'); s.setAttribute('aria-hidden', 'true'); box.append(s); }
+      return;
+    }
     const head = el('div', 'teamhead');
     head.append(el('b', '', S.mine.nick), tag(S.mine.source));
     box.append(head);
@@ -66,13 +70,19 @@
     card.append(sprite(e, 'pkimg'));
     const info = el('div', 'pkinfo');
     info.append(el('div', 'pkname', nameOf(e)));
+    const types = el('div', 'pktypes');
+    for (const id of U.SPECIES.get(e.especie)?.t || []) types.append(typeChip(id));
+    if (types.children.length) info.append(types);
     const meta = el('div', 'pkmeta');
-    meta.append(el('span', '', t('sim.ui.level', { n: nf.format(e.nivel) })), el('span', '', `P${e.potencia}`), el('span', '', `Q ${e.qualidade.toFixed(3)}`));
+    meta.append(el('span', '', `P${e.potencia}`), el('span', '', `Q ${e.qualidade.toFixed(3)}`));
     if (e.shiny) meta.append(el('span', 'shiny', '✦'));
     info.append(meta);
     const chip = passiveChip(e);
     if (chip) info.append(chip);
     card.append(info);
+    const lvl = el('div', 'pklvl', nf.format(e.nivel));
+    lvl.title = t('sim.ui.level', { n: nf.format(e.nivel) });
+    card.append(lvl);
     return card;
   }
 
@@ -94,10 +104,19 @@
   }
 
   // ---------- opponent ----------
+  function syncPicker() {
+    const on = !!S.mine && S.mode === 'one' && (!S.opp || S.changing);
+    const was = $('#step-opp').classList.contains('picking');
+    $('#step-opp').classList.toggle('picking', on);
+    if (on) { if (!was || !$('#opp-list').children.length) renderList($('#opp-search').value); }
+    else { $('#opp-list').hidden = true; $('#opp-search').setAttribute('aria-expanded', 'false'); }
+    $('#opp-change').hidden = !S.opp || on || S.mode !== 'one';
+  }
   function renderOpp() {
     $('#opp-bar').hidden = !S.opp;
     $('#opp-msg').textContent = '';
     $('#opp-team').replaceChildren();
+    syncPicker();
     if (!S.opp) return;
     S.opp.entries.forEach((e) => $('#opp-team').append(pkCard(e)));
     const label = S.opp.posicao ? `${S.opp.nick} · ${t('sim.ui.rank', { pos: S.opp.posicao, pts: nf.format(S.opp.pontos) })}` : S.opp.nick;
@@ -140,6 +159,7 @@
   function pickOpponent(p) {
     S.opp = makeTeam(p.nick, p.exato ? 'exact' : 'estimated', p.time, { posicao: p.posicao, pontos: p.pontos, stale: !!p.desatualizado });
     S.sel = null;
+    S.changing = false;
     $('#opp-search').value = '';
     $('#opp-list').hidden = true;
     renderOpp();
@@ -238,6 +258,11 @@
   // ---------- board ----------
   function renderBoard() {
     gate();
+    $('#cnt-me').textContent = S.mine ? S.mine.entries.length : 0;
+    $('#cnt-opp').textContent = S.mode === 'one' && S.opp ? S.opp.entries.length : 0;
+    const selTeam = S.sel ? sideTeam(S.sel.side) : null;
+    const selEntry = selTeam && selTeam.entries[S.sel.idx];
+    $('#sel-name').textContent = selEntry ? nameOf(selEntry) : t('sim.ui.sel.none');
     const board = $('#board');
     board.replaceChildren();
     const [c0, c1] = T.colunas;
@@ -339,6 +364,7 @@
     setGate('#step-board', !!S.mine, 'sim.ui.lock.opp');
     setGate('#step-result', ready(), 'sim.ui.lock.result');
     setGate('#tabs', ready(), 'sim.ui.lock.result');
+    syncPicker();
     stepper();
   }
   // the stepper on top says what was chosen in each step; a click takes you to the field of that step
@@ -363,6 +389,7 @@
   // what is shown for the last result: the big number (hero) and the details (tab)
   function setOut(hidden) {
     $('#out').hidden = hidden;
+    $('#hero-empty').hidden = !hidden;
     $('#out-detail').hidden = hidden;
     $('#res-empty').hidden = !hidden;
     stepper();
@@ -431,6 +458,7 @@
     $('#one-box').hidden = mode !== 'one';
     $('#range-box').hidden = mode !== 'range';
     $('#auto-opp').hidden = mode !== 'one';
+    syncPicker();
     renderRange();
     renderBoard();
     resetResult();
@@ -1168,11 +1196,12 @@
     search.addEventListener('input', () => renderList(search.value));
     search.addEventListener('focus', () => renderList(search.value));
     search.addEventListener('click', () => { if ($('#opp-list').hidden) renderList(search.value); }); // the field keeps focus after a pick
-    search.addEventListener('blur', () => { $('#opp-list').hidden = true; search.setAttribute('aria-expanded', 'false'); });
+    search.addEventListener('blur', () => { if ($('#step-opp').classList.contains('picking')) return; $('#opp-list').hidden = true; search.setAttribute('aria-expanded', 'false'); });
+    $('#opp-change').addEventListener('click', () => { S.changing = true; syncPicker(); search.focus(); });
     search.addEventListener('keydown', (ev) => {
       if (ev.key === 'ArrowDown') { ev.preventDefault(); if ($('#opp-list').hidden) renderList(search.value); moveInList(1); }
       else if (ev.key === 'ArrowUp') { ev.preventDefault(); moveInList(-1); }
-      else if (ev.key === 'Escape') { $('#opp-list').hidden = true; search.setAttribute('aria-expanded', 'false'); }
+      else if (ev.key === 'Escape') { if (S.changing) { S.changing = false; syncPicker(); } else if (!$('#step-opp').classList.contains('picking')) { $('#opp-list').hidden = true; search.setAttribute('aria-expanded', 'false'); } }
       else if (ev.key === 'Enter') { const p = (S.listShown || [])[S.listIdx >= 0 ? S.listIdx : 0]; if (p) pickOpponent(p); }
     });
     $('#opp-read').addEventListener('click', readExact);    $('#mine-read').addEventListener('click', async () => {
@@ -1216,6 +1245,7 @@
       if (!list.length) return;
       S.players = list;
       S.rangeCache = null;
+      syncPicker();
       renderRange();
       const at = new Date(data.lidoEm);
       if (!Number.isNaN(at.getTime())) {
