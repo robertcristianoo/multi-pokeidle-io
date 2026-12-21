@@ -49,14 +49,16 @@
     };
   }
 
-  // an original stored with an edit is checked with the same ranges (a read Pokémon has no Starter flag or passive in its data)
-  function validOrig(o, species, passives) {
-    if (!o || typeof o !== 'object') return false;
+  // The first field out of range of an entry, read as the editor and the stored originals read it. A read Pokémon has no Starter
+  // flag or passive in its data, so the missing ones count as no Starter and the species passive (the engine's rule). Returns null when all is in range.
+  function badFieldOf(o, species, passives) {
+    if (!o || typeof o !== 'object') return 'especie';
     return C.badField({
       ...o, zmove: o.zmove ?? null, shiny: o.shiny === true, fisico: o.fisico === true, zInicial: o.zInicial === true,
       passiva: o.passiva === undefined ? null : o.passiva,
-    }, species, passives) === null;
+    }, species, passives);
   }
+  const validOrig = (o, species, passives) => badFieldOf(o, species, passives) === null;
 
   const refineTotal = (r) => r.reduce((s, v) => s + v, 0);
   const addRefine = (r, i, n) => r.map((v, k) => (k === i ? v + n : v));
@@ -84,7 +86,7 @@
     return /^\d(?:[.,]\d{1,3})?$/.test(t) ? Number(t.replace(',', '.')) : null;
   };
 
-  const api = { draftOf, applyDraft, validOrig, isEdited, editedCount, origOf, refineTotal, addRefine, statRows, parseWhole, parseQuality };
+  const api = { draftOf, applyDraft, badFieldOf, validOrig, isEdited, editedCount, origOf, refineTotal, addRefine, statRows, parseWhole, parseQuality };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SimEdit = api;
 })(typeof window !== 'undefined' ? window : globalThis);
