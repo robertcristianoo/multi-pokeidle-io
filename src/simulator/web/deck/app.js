@@ -5,6 +5,7 @@
   'use strict';
   const T = window.PokeIdleTabuleiro;
   const U = window.SimUnits;
+  const E = window.SimEdit;
   const $ = (s) => document.querySelector(s);
   const el = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -58,6 +59,7 @@
     box.replaceChildren();
     $('#custom-note').hidden = !hasCustom(S.mine);
     $('#team-undo').hidden = !(S.customUndo && S.mine && S.customUndo.from === S.mine);
+    $('#team-revert').hidden = !S.mine || E.editedCount(S.mine.entries) === 0;
     if (!S.mine) {
       box.append(el('p', 'empty', t('sim.ui.empty')));
       for (let i = 0; i < 5; i++) box.append(emptySlot());
@@ -82,6 +84,7 @@
   // a Pokémon of your team with its actions: replace it, remove it and, for a custom one, pick its passive
   function mineCard(e, idx) {
     const card = pkCard(e);
+    card.dataset.idx = String(idx);
     const acts = el('div', 'pkacts');
     if (e.source === 'custom') {
       const sel = el('select');
@@ -99,6 +102,16 @@
     rem.type = 'button';
     rem.addEventListener('click', () => removeAt(idx));
     acts.append(rep, rem);
+    const edit = el('button', 'edit-btn', t('sim.edit.btn'));
+    edit.type = 'button';
+    edit.addEventListener('click', () => openEdit(idx));
+    acts.append(edit);
+    if (E.isEdited(e)) {
+      const back = el('button', '', t('sim.edit.revert'));
+      back.type = 'button';
+      back.addEventListener('click', () => revertAt(idx));
+      acts.append(back);
+    }
     card.querySelector('.pkinfo').append(acts);
     return card;
   }
@@ -115,8 +128,10 @@
     meta.append(el('span', '', `P${e.potencia}`), el('span', '', `Q ${e.qualidade.toFixed(3)}`));
     if (e.shiny) meta.append(el('span', 'shiny', '✦'));
     if (e.source === 'custom') {
-      const ct = el('span', 'tag custom' + (e.check === 'mismatch' ? ' mismatch' : ''), t('sim.custom.tag'));
-      ct.title = t('sim.custom.tag.tip');
+      // an edited Pokémon says it was changed in this page; one entered from a pasted sheet says so
+      const edited = E.isEdited(e);
+      const ct = edited ? el('span', 'tag mod', t('sim.ui.modified')) : el('span', 'tag custom' + (e.check === 'mismatch' ? ' mismatch' : ''), t('sim.custom.tag'));
+      ct.title = t(edited ? 'sim.edit.tag.tip' : 'sim.custom.tag.tip');
       meta.append(ct);
     }
     info.append(meta);
@@ -160,7 +175,15 @@
   function cleanTeam(team) {
     const ok = (i) => team.entries[i].source !== 'custom' || window.SimCustom.validEntry(team.entries[i], speciesList(), passiveIds());
     const keep = team.entries.map((_, i) => i).filter(ok);
-    return { ...team, entries: keep.map((i) => team.entries[i]), casas: keep.map((i) => team.casas[i]) };
+    // an edit keeps its original only while the original is in range; a bad one is dropped and the edited values stay
+    const entries = keep.map((i) => {
+      const e = team.entries[i];
+      if (e.orig === undefined || E.validOrig(e.orig, speciesList(), passiveIds())) return e;
+      const c = { ...e };
+      delete c.orig;
+      return c;
+    });
+    return { ...team, entries, casas: keep.map((i) => team.casas[i]) };
   }
   // every change makes a new team object: the best-position cache and the undo are keyed by that object
   function setMine(next) {
@@ -364,6 +387,244 @@
     setMine({ ...S.mine, entries: codeParsed.entries, casas });
     $('#mine-msg').textContent = t('sim.code.imported', { n: codeParsed.entries.length });
     closeCode();
+  }
+
+  // ---------- edit a Pokémon of your team: the form in a dialog, the stats before and after, and the fight with and without the change ----------
+  // The edit is a draft until Apply. The stats table and the fight use the entry the draft makes (edit.js); a fight runs the team as
+  // it stands and the team with this change, in one worker message with the same seeds, so the difference is the change alone.
+  const STAT_LABELS = ['HP', 'ATK', 'DEF', 'SP.ATK', 'SP.DEF', 'SPD'];
+  const EDIT = { idx: null, cmp: null, cmpId: 0 };
+  const passiveOf = (e) => U.passiveIdOf(e);
+  const statsOfEntry = (e, level) => U.statsOf(e, level);
+  const ivInputs = () => [...$('#edit-ivs').querySelectorAll('input')];
+  const refInputs = () => [...$('#edit-refs').querySelectorAll('input')];
+  const EDIT_ERR = { nivel: 'sim.edit.err.nivel', qualidade: 'sim.edit.err.qualidade', ivs: 'sim.edit.err.ivs', refino: 'sim.edit.err.refino' };
+
+  // the inputs are built once: six IVs, six refines, the Z-Move types, the categories, the passives and the potencies
+  function buildEditInputs() {
+    const grid = (id, prefix) => {
+      STAT_LABELS.forEach((name, i) => {
+        const inp = el('input');
+        inp.type = 'text';
+        inp.inputMode = 'numeric';
+        inp.autocomplete = 'off';
+        inp.id = `${prefix}-${i}`;
+        inp.addEventListener('input', refreshEdit);
+        const lab = el('label', 'statin');
+        lab.append(el('span', '', name), inp);
+        $(id).append(lab);
+      });
+    };
+    grid('#edit-ivs', 'edit-iv');
+    grid('#edit-refs', 'edit-ref');
+    $('#edit-add-stat').replaceChildren(...STAT_LABELS.map((n, i) => new Option(n, String(i))));
+    $('#edit-zmove').replaceChildren(new Option(t('sim.custom.noZ'), ''), ...window.SimCustom.TYPES.map((id) => new Option(typeName(id), id)));
+    $('#edit-cat').replaceChildren(new Option(t('sim.custom.physical'), 'physical'), new Option(t('sim.custom.special'), 'special'));
+    $('#edit-passive').replaceChildren(new Option(t('sim.custom.passive.none'), ''), ...window.SimPassives.list.map((p) => new Option(p.name, p.id)));
+    $('#edit-potency').replaceChildren(...[1, 2, 3, 4, 5].map((n) => new Option(`P${n}`, String(n))));
+  }
+
+  // the draft the form holds: { ok, draft, cand } (cand is the entry it makes) or { ok: false, field } for the first bad field
+  function readEdit() {
+    const cur = S.mine && EDIT.idx !== null ? S.mine.entries[EDIT.idx] : null;
+    if (!cur) return { ok: false, field: null };
+    const nivel = E.parseWhole($('#edit-level').value);
+    if (nivel === null) return { ok: false, field: 'nivel' };
+    const qualidade = E.parseQuality($('#edit-quality').value);
+    if (qualidade === null) return { ok: false, field: 'qualidade' };
+    const ivs = ivInputs().map((x) => E.parseWhole(x.value));
+    if (ivs.some((v) => v === null)) return { ok: false, field: 'ivs' };
+    const refino = refInputs().map((x) => E.parseWhole(x.value));
+    if (refino.some((v) => v === null)) return { ok: false, field: 'refino' };
+    const draft = {
+      nivel, shiny: $('#edit-shiny').checked, potencia: Number($('#edit-potency').value), qualidade, ivs, refino,
+      zmove: $('#edit-zmove').value || null, fisico: $('#edit-cat').value === 'physical', zInicial: $('#edit-zinicial').checked,
+      passiva: $('#edit-passive').value || null,
+    };
+    const cand = E.applyDraft(cur, draft, passiveOf);
+    const field = E.badFieldOf(cand, speciesList(), passiveIds());
+    return field ? { ok: false, field } : { ok: true, draft, cand };
+  }
+
+  function fillEdit(d) {
+    $('#edit-level').value = nf.format(d.nivel);
+    $('#edit-quality').value = d.qualidade.toFixed(3);
+    $('#edit-shiny').checked = d.shiny;
+    $('#edit-potency').value = String(d.potencia);
+    ivInputs().forEach((x, i) => { x.value = String(d.ivs[i]); });
+    refInputs().forEach((x, i) => { x.value = String(d.refino[i]); });
+    $('#edit-zmove').value = d.zmove || '';
+    $('#edit-cat').value = d.fisico ? 'physical' : 'special';
+    $('#edit-zinicial').checked = d.zInicial;
+    $('#edit-passive').value = d.passiva || '';
+  }
+
+  // the comparison needs one opponent (a range is not covered yet): the reason is the text shown, '' when it can run
+  function compareBlock() {
+    if (S.mode !== 'one') return t('sim.edit.cmp.range');
+    if (!S.opp) return t('sim.edit.cmp.noOpp');
+    return '';
+  }
+  function gateCompare() {
+    const block = compareBlock();
+    $('#edit-compare').disabled = !readEdit().ok || !!block || !!EDIT.cmp;
+    $('#edit-cmp-msg').textContent = block;
+  }
+  function clearCompare() {
+    $('#edit-cmp-res').hidden = true;
+    $('#edit-cmp-note').textContent = '';
+  }
+  function cancelCompare() {
+    if (EDIT.cmp) { EDIT.cmp.terminate(); EDIT.cmp = null; }
+    $('#edit-cmp-stop').hidden = true;
+    $('#edit-progress').hidden = true;
+    gateCompare();
+  }
+
+  // the stats table, the battle level and the refine total for the draft; a form that is not valid says which field
+  function refreshEdit() {
+    if (EDIT.idx === null || !S.mine || !S.mine.entries[EDIT.idx]) return;
+    const cur = S.mine.entries[EDIT.idx];
+    const r = readEdit();
+    cancelCompare();
+    clearCompare();
+    $('#edit-refsum').textContent = t('sim.edit.refTotal', { n: E.refineTotal(refInputs().map((x) => E.parseWhole(x.value) ?? 0)) });
+    $('#edit-msg').textContent = r.ok ? '' : t(EDIT_ERR[r.field] || 'sim.edit.err.other');
+    $('#edit-apply').disabled = !r.ok;
+    const rows = r.ok ? E.statRows(cur, r.cand, statsOfEntry) : null;
+    const body = $('#edit-stats tbody');
+    body.replaceChildren();
+    for (const row of rows || []) {
+      const tr = el('tr', row.key === 'total' ? 'total' : '');
+      const cls = row.diff > 0 ? 'up' : row.diff < 0 ? 'down' : '';
+      tr.append(
+        el('th', '', row.key === 'total' ? t('sim.edit.total') : STAT_LABELS[U.KEYS.indexOf(row.key)]),
+        el('td', '', nf.format(row.before)), el('td', '', nf.format(row.after)),
+        el('td', cls, row.diff ? `${row.diff > 0 ? '+' : ''}${nf.format(row.diff)}` : '0'),
+      );
+      body.append(tr);
+    }
+    $('#edit-battle').textContent = r.ok ? t('sim.edit.battle', { now: nf.format(U.battleLevel(cur.nivel)), edited: nf.format(U.battleLevel(r.cand.nivel)) }) : '';
+  }
+
+  // the fight: the team as it stands (A) and with this change (B), the same opponent, board, precision and seeds
+  function compareEdit() {
+    const r = readEdit();
+    const team = S.mine;
+    const opp = S.opp;
+    if (!r.ok || !team || !opp || compareBlock() || EDIT.cmp) return;
+    const a = unitsOf(team);
+    const next = team.entries.slice();
+    next[EDIT.idx] = r.cand;
+    const a2 = next.map((e, i) => U.toUnit(e, team.casas[i]));
+    const b = unitsOf(opp);
+    const id = ++EDIT.cmpId;
+    const worker = new Worker('../js/luta-worker.js');
+    EDIT.cmp = worker;
+    $('#edit-compare').disabled = true;
+    $('#edit-cmp-stop').hidden = false;
+    $('#edit-progress').hidden = false;
+    $('#edit-progress i').style.width = '0%';
+    $('#edit-cmp-msg').textContent = t('sim.edit.cmp.running');
+    worker.onerror = () => { if (EDIT.cmp === worker) { cancelCompare(); $('#edit-cmp-msg').textContent = t('sim.ui.simError'); } };
+    worker.onmessage = (ev) => {
+      const m = ev.data || {};
+      if (m.id !== id || EDIT.cmp !== worker) return;
+      if (m.t === 'progresso') $('#edit-progress i').style.width = `${Math.round((100 * m.feitas) / m.total)}%`;
+      else if (m.t === 'erro') { cancelCompare(); $('#edit-cmp-msg').textContent = t('sim.ui.simError'); }
+      else if (m.t === 'fim') { cancelCompare(); showCompare(m.resultados); }
+    };
+    worker.postMessage({ t: 'simular', id, n: S.n, confrontos: [{ rotulo: 'now', a, b, semente: 0, placar: true }, { rotulo: 'edit', a: a2, b, semente: 0, placar: true }] });
+  }
+
+  // The two win chances and their difference. The fights are paired (same seed, same side), so the difference of each fight is
+  // -1, -0.5, 0, 0.5 or 1 point; its margin is the 95% margin of the mean of those differences.
+  function showCompare([now, aft]) {
+    const n = now.lutas;
+    const d = Array.from(aft.placar, (v, i) => (v - now.placar[i]) / 2);
+    const mean = d.reduce((s, x) => s + x, 0) / n;
+    const sd = Math.sqrt(d.reduce((s, x) => s + (x - mean) ** 2, 0) / Math.max(1, n - 1));
+    const margin = (196 * sd) / Math.sqrt(n);
+    const diff = Math.round(mean * 1000) / 10;
+    $('#edit-cmp-now').textContent = `${((100 * now.vitoriasA) / n).toFixed(1)}%`;
+    $('#edit-cmp-after').textContent = `${((100 * aft.vitoriasA) / n).toFixed(1)}%`;
+    const out = $('#edit-cmp-diff');
+    out.textContent = t('sim.edit.cmp.pts', { v: `${diff > 0 ? '+' : ''}${diff.toFixed(1)}` });
+    out.className = diff > 0 ? 'up' : diff < 0 ? 'down' : '';
+    $('#edit-cmp-res').hidden = false;
+    $('#edit-cmp-note').textContent = t('sim.edit.cmp.note', { n: nf.format(n), m: (100 * margin).toFixed(1) });
+  }
+
+  function openEdit(idx) {
+    const team = S.mine;
+    if (!team || !team.entries[idx]) return;
+    EDIT.idx = idx;
+    const e = team.entries[idx];
+    $('#edit-sprite').replaceChildren(sprite(e, 'pkimg'));
+    $('#edit-name').textContent = nameOf(e);
+    $('#edit-tag').replaceChildren(...(E.isEdited(e) ? [tag('modified')] : []));
+    $('#edit-estimate').hidden = E.origOf(e).estimado !== true;
+    fillEdit(E.draftOf(e, passiveOf(e)));
+    $('#edit-msg').textContent = '';
+    refreshEdit();
+    openDialog('#edit');
+    $('#edit-level').focus();
+  }
+  function closeEdit() { $('#edit').close(); }
+  // any way of closing (Apply, Cancel, Close, Escape) stops a running comparison; the focus goes back to the card's Edit button
+  function onEditClose() {
+    cancelCompare();
+    const idx = EDIT.idx;
+    EDIT.idx = null;
+    if (idx !== null) document.querySelector(`#mine-team .pk[data-idx="${idx}"] .edit-btn`)?.focus();
+  }
+  function applyEdit() {
+    const r = readEdit();
+    const team = S.mine;
+    if (!r.ok || !team || EDIT.idx === null) return;
+    const idx = EDIT.idx;
+    stop();
+    cancelCompare();
+    const entries = team.entries.slice();
+    entries[idx] = r.cand;
+    setMine({ ...team, entries, casas: team.casas.slice() });
+    $('#mine-msg').textContent = t('sim.edit.applied', { n: idx + 1 });
+    closeEdit();
+  }
+  function resetEdit() {
+    const cur = S.mine && EDIT.idx !== null ? S.mine.entries[EDIT.idx] : null;
+    if (!cur) return;
+    const orig = E.origOf(cur);
+    fillEdit(E.draftOf(orig, passiveOf(orig)));
+    refreshEdit();
+  }
+  // "Add refine to": the amount goes on one stat of the form, and the total shows the sum
+  function addRefineClick() {
+    const n = E.parseWhole($('#edit-add-n').value);
+    const x = refInputs()[Number($('#edit-add-stat').value)];
+    const now = E.parseWhole(x.value);
+    if (n === null || n < 1 || now === null) { $('#edit-msg').textContent = t('sim.edit.err.add'); return; }
+    x.value = String(now + n);
+    refreshEdit();
+  }
+  // a card's Revert gives back the values that were read; the whole team can go back at once (undo brings the edits back)
+  function revertAt(idx) {
+    const team = S.mine;
+    if (!team || !team.entries[idx] || !E.isEdited(team.entries[idx])) return;
+    const entries = team.entries.slice();
+    entries[idx] = E.origOf(team.entries[idx]);
+    stop();
+    cancelCompare();
+    setMine({ ...team, entries, casas: team.casas.slice() });
+    $('#mine-msg').textContent = t('sim.edit.reverted', { n: idx + 1 });
+  }
+  function revertAll() {
+    const team = S.mine;
+    if (!team || !E.editedCount(team.entries)) return;
+    stop();
+    cancelCompare();
+    setMine({ ...team, entries: team.entries.map((e) => E.origOf(e)), casas: team.casas.slice() });
+    $('#mine-msg').textContent = t('sim.edit.revertedAll');
   }
 
   // ---------- opponent ----------
@@ -743,6 +1004,7 @@
   // ---------- simulation ----------
   function resetResult() {
     cancelSearch();
+    clearCompare();
     S.undo = null;
     S.positions = null;
     renderPositions();
@@ -1536,7 +1798,18 @@
 
   // ---------- start ----------
   function bind() {
+    buildEditInputs();
     $('#best').addEventListener('click', bestPosition);
+    $('#team-revert').addEventListener('click', revertAll);
+    $('#edit-close').addEventListener('click', closeEdit);
+    $('#edit-cancel').addEventListener('click', closeEdit);
+    $('#edit-apply').addEventListener('click', applyEdit);
+    $('#edit-reset').addEventListener('click', resetEdit);
+    $('#edit-add').addEventListener('click', addRefineClick);
+    $('#edit-compare').addEventListener('click', compareEdit);
+    $('#edit-cmp-stop').addEventListener('click', () => { cancelCompare(); $('#edit-cmp-msg').textContent = ''; });
+    $('#edit').addEventListener('close', onEditClose);
+    for (const id of ['#edit-level', '#edit-quality', '#edit-potency', '#edit-shiny', '#edit-zmove', '#edit-cat', '#edit-zinicial', '#edit-passive']) $(id).addEventListener('input', refreshEdit);
     $('#custom-add').addEventListener('click', () => openCustom(null));
     $('#custom-read').addEventListener('click', readCustom);
     $('#custom-text').addEventListener('input', customReset);
