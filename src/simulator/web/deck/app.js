@@ -250,7 +250,7 @@
       } else {
         // the team on screen belongs to the previous nick: it goes away with the message
         clearMine();
-        msg.textContent = t(r && r.error === 'notfound' ? 'sim.ui.notFound' : 'sim.ui.netError');
+        msg.textContent = t(r && r.error === 'notfound' ? 'sim.ui.notFound' : r && r.error === 'outside' ? 'sim.ui.outside' : 'sim.ui.netError');
       }
     } finally {
       if (seq === S.mineSeq) mineBusy(false);
@@ -1294,8 +1294,9 @@
     for (const [id, key] of [['#paste-btn', 'sim.paste.btn'], ['#rules-btn', 'sim.rules.btn'], ['#help', 'sim.ui.help']]) $(id).setAttribute('aria-label', t(key));
     const note = $('#est-note');
     note.textContent = '\u24d8 ' + t('sim.ui.estimated');
-    note.dataset.tip = t('sim.ui.estNote');
-    note.setAttribute('aria-label', t('sim.ui.estNote'));
+    const noteKey = window.sim.canReadExact === false ? 'sim.ui.estNote.web' : 'sim.ui.estNote'; // the web page cannot read exact teams
+    note.dataset.tip = t(noteKey);
+    note.setAttribute('aria-label', t(noteKey));
     // language flags: inside the deck the app changes its language; on the web page lang-switch.js reloads it
     for (const b of $('#langs').children) {
       b.setAttribute('aria-pressed', String(b.dataset.lang === window.lang));
