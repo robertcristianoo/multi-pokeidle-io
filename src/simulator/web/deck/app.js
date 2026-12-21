@@ -250,7 +250,7 @@
       } else {
         // the team on screen belongs to the previous nick: it goes away with the message
         clearMine();
-        msg.textContent = t(r && r.error === 'notfound' ? 'sim.ui.notFound' : r && r.error === 'outside' ? 'sim.ui.outside' : 'sim.ui.netError');
+        msg.textContent = t(r && r.error === 'notfound' ? 'sim.ui.notFound' : r && r.error === 'outside' ? 'sim.ui.outside' : 'sim.ui.netError', { n: sizeText() });
       }
     } finally {
       if (seq === S.mineSeq) mineBusy(false);
@@ -450,8 +450,9 @@
   }
 
   function readRange(changed) {
-    let de = Math.max(1, Math.floor(Number($('#r-from').value) || 1));
-    let ate = Math.max(de, Math.floor(Number($('#r-to').value) || de));
+    const top = listSize() || Infinity; // a range does not run past the end of the list
+    let de = Math.min(top, Math.max(1, Math.floor(Number($('#r-from').value) || 1)));
+    let ate = Math.min(top, Math.max(de, Math.floor(Number($('#r-to').value) || de)));
     let clamped = false;
     if (ate - de + 1 > RANGE_MAX) {
       if (changed === 'to') de = ate - RANGE_MAX + 1; else ate = de + RANGE_MAX - 1;
@@ -1177,7 +1178,7 @@
   function startTutorial() {
     window.SimTutorial.start([
       { sel: '#mine-form', title: 'sim.ui.tut.1.title', body: 'sim.ui.tut.1.body' },
-      { sel: '.combo', title: 'sim.ui.tut.2.title', body: 'sim.ui.tut.2.body' },
+      { sel: '.combo', title: 'sim.ui.tut.2.title', body: 'sim.ui.tut.2.body', params: () => ({ n: sizeText() }) },
       { sel: '#mode', title: 'sim.ui.tut.range.title', body: 'sim.ui.tut.range.body' },
       { sel: '#board', title: 'sim.ui.tut.3.title', body: 'sim.ui.tut.3.body' },
       { sel: '#simulate', title: 'sim.ui.tut.4.title', body: 'sim.ui.tut.4.body' },
@@ -1355,6 +1356,19 @@
     });
   }
 
+  // The size of the ranking list appears in the texts that name it ("top {n}"): always the real length of the reading.
+  const listSize = () => S.players.length;
+  const sizeText = () => listSize().toLocaleString(window.lang || 'en');
+  function applyListSize() {
+    const n = listSize();
+    if (!n) return;
+    $('#opp-search').placeholder = t('sim.ui.oppSearch', { n: sizeText() });
+    $('#r-from').max = n;
+    $('#r-to').max = n;
+    const note = document.querySelector('.webnote');
+    if (note) note.innerHTML = t('sim.web.note', { n: sizeText() });
+  }
+
   async function loadPlayers() {
     try {
       const r = await fetch('/simulador/adversarios.json', { cache: 'no-cache' });
@@ -1365,6 +1379,7 @@
       S.rangeCache = null;
       syncPicker();
       renderRange();
+      applyListSize();
       const at = new Date(data.lidoEm);
       if (!Number.isNaN(at.getTime())) {
         const pill = $('#data-at');
