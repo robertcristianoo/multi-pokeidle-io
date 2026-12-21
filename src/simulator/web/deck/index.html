@@ -59,6 +59,8 @@
     <div class="row">
       <button type="button" id="custom-add" data-i18n="sim.custom.add">Add from sheet</button>
       <button type="button" id="team-undo" hidden data-i18n="sim.custom.undo">Undo team change</button>
+      <button type="button" id="team-copy" data-i18n="sim.code.copy">Copy team code</button>
+      <button type="button" id="team-paste" data-i18n="sim.code.paste">Paste team code</button>
     </div>
   </section>
 
@@ -238,11 +240,32 @@
       <label class="label" for="custom-passive" data-i18n="sim.custom.passive">Passive</label>
       <select id="custom-passive"></select>
     </div>
+    <div class="row" id="custom-z-row" hidden>
+      <label class="label"><input type="checkbox" id="custom-zinicial"> <span data-i18n="sim.custom.zinicial">Starter TM: Z-Move with half power</span></label>
+    </div>
   </div>
   <div class="row custombtns">
     <button type="button" class="primary" id="custom-fill" hidden data-i18n="sim.custom.fill">Add to team</button>
     <button type="button" class="primary" id="custom-replace" hidden></button>
     <button type="button" id="custom-cancel" data-i18n="sim.custom.cancel">Cancel</button>
+  </div>
+</dialog>
+
+<dialog id="code" aria-labelledby="code-title">
+  <div class="dlghead"><h2 id="code-title" data-i18n="sim.code.title">Team code</h2><button type="button" class="dlgx" id="code-close" data-i18n="sim.custom.close">Close</button></div>
+  <p class="hint" data-i18n="sim.code.hint"></p>
+  <textarea id="code-text" rows="4" maxlength="4000" spellcheck="false" data-i18n-placeholder="sim.code.ph"></textarea>
+  <div class="row"><button type="button" class="primary" id="code-read" data-i18n="sim.code.read">Read code</button></div>
+  <p class="msg" id="code-msg" role="status"></p>
+  <div id="code-preview" hidden>
+    <h3 data-i18n="sim.code.understood">What the code holds</h3>
+    <ol id="code-list"></ol>
+    <p class="msg" id="code-note" role="status"></p>
+    <p class="hint" data-i18n="sim.code.replaceWarn"></p>
+  </div>
+  <div class="row custombtns">
+    <button type="button" class="primary" id="code-import" hidden data-i18n="sim.code.import">Replace my team with this</button>
+    <button type="button" id="code-cancel" data-i18n="sim.custom.cancel">Cancel</button>
   </div>
 </dialog>
 
@@ -262,6 +285,7 @@
 <script src="units.js"></script>
 <script src="tutorial.js"></script>
 <script src="custom.js"></script>
+<script src="team-code.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

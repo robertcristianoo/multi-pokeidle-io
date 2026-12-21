@@ -44,6 +44,7 @@ app.whenReady().then(async () => {
   const refs = [...html.matchAll(/(?:src|href)="([^"#:]+)"/g)].map((m) => m[1]).filter((r) => !r.startsWith('http'));
   check(refs.length > 10 && refs.every((r) => fs.existsSync(path.join(sim, r))), `every file the page loads exists (${refs.length} references)`);
   check(fs.existsSync(path.join(sim, 'custom.js')) && html.includes('src="custom.js"'), 'the web build ships the custom Pokémon sheet reader and the page loads it');
+  check(fs.existsSync(path.join(sim, 'team-code.js')) && html.includes('src="team-code.js"'), 'the web build ships the team code reader and the page loads it');
   check(html.indexOf('web-sim.js') < html.indexOf('src="app.js"'), 'the browser bridge loads before the page logic');
   check(/<span class="beta"/.test(html) && /<title[^>]*>[^<]*BETA/.test(html), 'the web page is marked as beta in its header and its tab title');
   check(/MIT License/.test(fs.readFileSync(path.join(out, 'simulador', 'THIRD-PARTY-NOTICES.txt'), 'utf8')) && fs.existsSync(path.join(out, 'simulador', 'brand.png')), 'the published page carries the MIT notice of the copied code and the project brand');

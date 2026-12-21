@@ -340,7 +340,7 @@ button.icon:hover { color: var(--text); }
 
 /* ---------- round 3: strips of the same size, buttons under the precision, next-step focus, hints, "Myself" ---------- */
 .card { position: relative; }
-.side .team { flex: none; }
+.side .team { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .side .pk { flex: none; min-height: 96px; }
 .side-r.picking #opp-list { max-height: 560px; }
 
@@ -400,3 +400,4 @@ button.icon:hover { color: var(--text); }
 .customprev dt { color: var(--muted); }
 .customprev dd { margin: 0; }
 .custombtns { justify-content: flex-end; }
+.pkacts select { flex: 1 1 auto; min-width: 0; max-width: 100%; }

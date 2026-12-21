@@ -252,7 +252,7 @@
   function readCustom() {
     const species = speciesList();
     const pick = $('#custom-species-row').hidden ? '' : $('#custom-species').value;
-    const r = window.SimCustom.parseFicha($('#custom-text').value, { species, speciesId: pick || undefined, statsOf: (e, level) => U.statsOf(e, level) });
+    const r = window.SimCustom.parseFicha($('#custom-text').value, { species, speciesId: pick || undefined, statsOf: (e, level) => U.statsOf(e, level), passiveOf: (sp) => U.passiveOf(sp) });
     customParsed = null;
     setConfirm(false);
     $('#custom-preview').hidden = true;
@@ -295,13 +295,75 @@
     const sel = $('#custom-passive');
     sel.replaceChildren(new Option(t('sim.custom.passive.none'), ''));
     for (const p of window.SimPassives.list) sel.append(new Option(p.name, p.id));
-    sel.value = '';
+    sel.value = e.passiva || '';
+    $('#custom-zinicial').checked = e.zInicial === true;
+    $('#custom-z-row').hidden = !e.zmove;
     $('#custom-preview').hidden = false;
   }
   function confirmCustom() {
     if (!customParsed) return;
     const passiva = $('#custom-passive').value || null;
-    if (putCustom({ ...customParsed.entry, passiva }, customFor)) closeCustom();
+    const zInicial = customParsed.entry.zmove !== null && $('#custom-zinicial').checked;
+    if (putCustom({ ...customParsed.entry, passiva, zInicial }, customFor)) closeCustom();
+  }
+
+  // ---------- team code ----------
+  let codeParsed = null; // the last team code that was read without errors
+  const codeOpts = () => ({ species: speciesList(), passives: passiveIds(), statsOf: (e, level) => U.statsOf(e, level), passiveOf: (sp) => U.passiveOf(sp) });
+  // what a team code keeps of an entry: its numbers and its passive, never the nickname
+  function exportEntry(e) {
+    return { especie: U.currentId(e.especie), nivel: e.nivel, potencia: e.potencia, qualidade: e.qualidade, ivs: e.ivs, refino: e.refino,
+      zmove: e.zmove, fisico: e.fisico, shiny: e.shiny, zInicial: e.zInicial === true, passiva: U.passiveIdOf(e) };
+  }
+  function copyTeamCode() {
+    if (!S.mine || !S.mine.entries.length) { $('#mine-msg').textContent = t('sim.code.none'); return; }
+    const code = window.SimTeamCode.encodeTeam(S.mine.entries.map(exportEntry), S.mine.casas);
+    const failed = () => { $('#code-text').value = code; codeReset(); $('#code-msg').textContent = t('sim.code.copyFailed'); openDialog('#code'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(() => { $('#mine-msg').textContent = t('sim.code.copied'); }, failed);
+    else failed();
+  }
+  function openCode() {
+    if (!S.mine) { $('#mine-msg').textContent = t('sim.custom.needTeam'); return; }
+    $('#code-text').value = '';
+    codeReset();
+    openDialog('#code');
+    $('#code-text').focus();
+  }
+  function closeCode() { $('#code').close(); }
+  function codeReset() {
+    codeParsed = null;
+    $('#code-preview').hidden = true;
+    $('#code-list').replaceChildren();
+    $('#code-msg').textContent = '';
+    $('#code-note').textContent = '';
+    $('#code-import').hidden = true;
+  }
+  function readTeamCode() {
+    const text = $('#code-text').value.trim();
+    const ours = text.startsWith(window.SimTeamCode.PREFIX + '.');
+    const r = ours ? window.SimTeamCode.decodeTeam(text, codeOpts()) : window.SimTeamCode.readBriao(text, codeOpts());
+    codeReset();
+    if (!r.ok) { $('#code-msg').textContent = errorText(r.error); return; }
+    codeParsed = { ...r };
+    const list = $('#code-list');
+    for (const e of r.entries) {
+      const zText = e.zmove ? typeName(e.zmove) + (e.zInicial ? ' · ' + t('sim.custom.field.starter') : '') : t('sim.custom.noZ');
+      const passText = e.passiva ? (window.SimPassives.list.find((p) => p.id === e.passiva) || { name: e.passiva }).name : t('sim.custom.passive.none');
+      list.append(el('li', '', `${nameOf(e)} · ${nf.format(e.nivel)} · P${e.potencia} · ${e.qualidade.toFixed(3)} · ${zText} · ${passText}`));
+    }
+    $('#code-note').textContent = t(ours ? 'sim.code.noteOwn' : 'sim.code.noteBriao') + (r.skipped ? ' ' + t('sim.code.skipped', { n: r.skipped }) : '');
+    $('#code-preview').hidden = false;
+    $('#code-import').hidden = false;
+  }
+  // The code replaces the whole team: undo brings the previous team back. Places that the code leaves out are filled in order.
+  function importTeamCode() {
+    if (!codeParsed || !S.mine) return;
+    const used = new Set(codeParsed.casas.filter((c) => c !== null));
+    let next = 0;
+    const casas = codeParsed.casas.map((c) => { if (c !== null) return c; while (used.has(next)) next++; used.add(next); return next; });
+    setMine({ ...S.mine, entries: codeParsed.entries, casas });
+    $('#mine-msg').textContent = t('sim.code.imported', { n: codeParsed.entries.length });
+    closeCode();
   }
 
   // ---------- opponent ----------
@@ -1485,6 +1547,14 @@
     $('#custom-close').addEventListener('click', closeCustom);
     $('#custom').addEventListener('close', () => { $('#custom-text').value = ''; customReset(); });
     $('#team-undo').addEventListener('click', undoCustom);
+    $('#team-copy').addEventListener('click', copyTeamCode);
+    $('#team-paste').addEventListener('click', openCode);
+    $('#code-read').addEventListener('click', readTeamCode);
+    $('#code-text').addEventListener('input', codeReset);
+    $('#code-import').addEventListener('click', importTeamCode);
+    $('#code-cancel').addEventListener('click', closeCode);
+    $('#code-close').addEventListener('click', closeCode);
+    $('#code').addEventListener('close', () => { $('#code-text').value = ''; codeReset(); });
     $('#mode').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-mode]'); if (b) setMode(b.dataset.mode); });
     $('#r-from').addEventListener('change', () => readRange('from'));
     $('#r-to').addEventListener('change', () => readRange('to'));

@@ -52,5 +52,5 @@
   // a custom entry carries its own passive (null when none); the others take the passive of their species
   const passiveIdOf = (pk) => (pk.source === 'custom' ? pk.passiva || null : passiveOf(pk.especie));
 
-  root.SimUnits = { KEYS, SPECIES, battleLevel, statsOf, toUnit, passiveOf, passiveIdOf, baseStats: (pk) => SPECIES.get(currentId(pk.especie)).b };
+  root.SimUnits = { KEYS, SPECIES, battleLevel, statsOf, toUnit, passiveOf, passiveIdOf, currentId, baseStats: (pk) => SPECIES.get(currentId(pk.especie)).b };
 })(window);
