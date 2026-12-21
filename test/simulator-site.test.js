@@ -67,7 +67,11 @@ app.whenReady().then(async () => {
   const errors = [];
   win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 3) errors.push(e.message); });
   const ev = (code) => win.webContents.executeJavaScript(code);
-  await win.loadURL(`http://127.0.0.1:${server.address().port}${PREFIX}/simulador/`);
+  // Electron's network service sometimes crashes while the first page of a run loads (ERR_FAILED); a second try is enough
+  const pageUrl = `http://127.0.0.1:${server.address().port}${PREFIX}/simulador/`;
+  for (let attempt = 1; ; attempt++) {
+    try { await win.loadURL(pageUrl); break; } catch (err) { if (attempt >= 3) throw err; await new Promise((r) => setTimeout(r, 800)); }
+  }
   check(await waitFor(() => ev('!!window.sim && document.querySelectorAll("#board .cell").length > 20'), 10000), 'the page loads under the sub-path with the board drawn');
   check((await ev('document.querySelectorAll("#langs button[data-lang]").length')) === 3, 'the three language flags are there');
   check((await ev('document.getElementById("cafe-btn").hidden')) === false, 'the Cafézin button is shown on the web page');
@@ -80,7 +84,10 @@ app.whenReady().then(async () => {
   check((await ev('!document.querySelector("dialog.cafedlg[open]")')) === true, 'the dialog closes');
   check(await ev('getComputedStyle(document.getElementById("opp-read")).display === "none" && getComputedStyle(document.getElementById("paste-btn")).display === "none"'), 'the controls that need the game (exact reading, paste a fight) are hidden');
   check(await ev('window.sim.readExact("x").then((r) => r.status === "offline")'), 'an exact reading is never available in a browser');
-  check(await ev('window.sim.lookup("zzz-not-a-player").then((r) => !r.ok && r.error === "notfound")'), 'a player outside the published reading is "not found"');
+  check(await ev('window.sim.lookup("zzz-not-a-player").then((r) => !r.ok && r.error === "outside")'), 'a player outside the published reading is reported as outside the top 1000, not as unknown');
+  check(await ev('window.sim.canReadExact === false'), 'the web bridge says it cannot read exact teams');
+  await ev('document.getElementById("mine-nick").value = "zzz-not-a-player"; document.getElementById("mine-form").requestSubmit()');
+  check(await waitFor(() => ev('document.getElementById("mine-msg").textContent === t("sim.ui.outside") && t("sim.ui.outside") !== t("sim.ui.notFound")'), 4000), 'the page explains that only the top 1000 is available instead of saying the tracker has no match');
   check(await ev('window.sim.lookup("").then((r) => !r.ok && r.error === "nick")'), 'an empty nick is rejected');
   const first = await ev('fetch("adversarios.json").then((r) => r.json()).then((j) => j.jogadores[0].nick)');
   check(await ev(`window.sim.lookup(${literal(first.toLowerCase())}).then((r) => r.ok && r.source === "estimated" && r.entries.length > 0 && r.nick === ${literal(first)})`), 'a player of the reading is found whatever the letter case');

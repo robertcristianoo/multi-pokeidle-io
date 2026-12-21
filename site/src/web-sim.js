@@ -20,7 +20,7 @@
 
   async function viaProxy(nick) {
     const api = String(window.SIM_API || '').replace(/\/+$/, '');
-    if (!api) return { ok: false, error: 'notfound' };
+    if (!api) return { ok: false, error: 'outside' }; // no proxy: only the players of the published reading exist here
     try {
       const res = await fetch(`${api}/player?nick=${encodeURIComponent(nick)}`, { signal: AbortSignal.timeout(15000) });
       if (res.status === 404) return { ok: false, error: 'notfound' };
@@ -33,6 +33,7 @@
   }
 
   window.sim = {
+    canReadExact: false, // the page uses this to leave out advice that needs the game
     async lookup(nick) {
       const n = String(nick ?? '').trim();
       if (!n || n.length > 30) return { ok: false, error: 'nick' };
