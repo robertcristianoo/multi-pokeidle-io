@@ -91,6 +91,9 @@ app.whenReady().then(async () => {
     const pk = exact.entries && exact.entries[0];
     check(exact.source === 'exact' && pk && pk.qualidade === 1.726 && pk.potencia === 2 && pk.nivel === 11060 && pk.shiny === true, 'the exact team has the profile quality, power, level and shiny flag');
     check(pk && pk.ivs.join() === [25, 20, 22, 26, 21, 19].join(), 'the exact team has the six IVs of the profile');
+    const card = await run("(() => { const c = document.querySelector('#mine-team .pk'); const r = c && c.querySelector('.rng'); return c && r ? [c.querySelector('.pkname').textContent, r.textContent, r.title] : null; })()");
+    check(card && card[0] === '✨ ' + PT['sim.ui.shiny'] + ' Mega Charizard Y +16', 'a shiny shows the sparkle, the word Shiny and the total refine like the game writes it');
+    check(card && card[1] === PT['sim.ui.ranged'].replace('{n}', '4') && card[2] === PT['sim.ui.ranged.tip'].replace('{n}', '4'), 'the card says whether the Pokémon is melee or ranged, with the range');
     check(account.requests.join() === 'Amy', 'the retry asked the game for exactly that nick');
 
     // 3. a new nick with an account open: the exact read happens on load, without the button
