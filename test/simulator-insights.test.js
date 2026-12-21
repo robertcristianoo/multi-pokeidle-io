@@ -173,7 +173,7 @@ app.whenReady().then(async () => {
     check((await run('document.getElementById("r-count").textContent')).startsWith(PT['sim.ui.range.count'].split('{')[0]) && /25/.test(await run('document.getElementById("r-count").textContent')), 'the range says how many teams it has');
     check(await run('document.querySelectorAll("#board .cell.opp img").length') === 0, 'the opponent side of the board is empty in range mode');
     await run('document.getElementById("range-box") && (document.getElementById("r-to").value = "300", document.getElementById("r-to").dispatchEvent(new Event("change")))');
-    check((await run('document.getElementById("r-to").value')) === '100' || (await run('document.getElementById("r-from").value')) !== '1', 'a range is limited to 100 teams');
+    check((await run('document.getElementById("r-to").value')) === String(PLAYERS.length) && (await run('document.getElementById("r-to").max')) === String(PLAYERS.length), 'a range stops at the end of the list (25 players here)');
     await run(`(() => { document.getElementById('r-from').value = '1'; document.getElementById('r-to').value = '25'; document.getElementById('r-to').dispatchEvent(new Event('change')); })()`);
     await run('document.querySelector("#precision button[data-n=\'500\']").click()');
     await run('document.getElementById("simulate").click()');
