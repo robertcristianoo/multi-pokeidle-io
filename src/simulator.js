@@ -10,6 +10,7 @@ const { t, getLang, onChange: onLangChange } = require('./i18n');
 const tracker = require('./simulator/tracker');
 const profiles = require('./simulator/profiles');
 const matchPaste = require('./simulator/match');
+const settingsModule = require('./simulator/settings');
 
 const WEB_DIR = path.join(__dirname, 'simulator', 'web');
 const START_PAGE = '/deck/';
@@ -200,6 +201,8 @@ function createSimulator({
   // the last profile exactly as the game sent it, to check the field names against a real answer
   sampleFile = path.join(app.getPath('userData'), 'simulator-profile-sample.json'),
   opponents = createOpponents({ file: path.join(app.getPath('userData'), 'simulator-opponents.json'), store }),
+  settings = settingsModule.createSimSettings({ file: path.join(app.getPath('userData'), 'simulator-settings.json') }),
+  pause = (ms) => new Promise((r) => setTimeout(r, ms)), // waits between background reads (injectable for tests)
 } = {}) {
   const web = createStaticServer(WEB_DIR, { [OPPONENTS_ROUTE]: () => opponents.body() }, { shared: SHARED, sharedFiles: SHARED_FILES });
   const framePath = path.join(__dirname, 'preload', 'simulator-frame.js');
@@ -294,13 +297,15 @@ function createSimulator({
   }
 
   const fromWindow = (e) => !!win && !win.isDestroyed() && e.sender === win.webContents;
-  for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste', 'sim:cafe', 'sim:set-lang', 'sim:accounts']) ipcMain.removeHandler(ch);
+  for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste', 'sim:cafe', 'sim:set-lang', 'sim:accounts', 'sim:settings', 'sim:set-setting']) ipcMain.removeHandler(ch);
   ipcMain.handle('sim:accounts', (e) => (fromWindow(e) ? accountList() : []));
   ipcMain.handle('sim:lookup', (e, nick) => (fromWindow(e) ? lookup(nick) : null));
   ipcMain.handle('sim:read-exact', async (e, nick) => (fromWindow(e) ? { status: await readExact(String(nick ?? '').trim().slice(0, 30)) } : null));
   ipcMain.handle('sim:paste', (e, text) => (fromWindow(e) ? pasteMatch(String(text ?? '')) : null));
   ipcMain.handle('sim:cafe', (e) => { if (fromWindow(e)) openCafe(); });
   ipcMain.handle('sim:set-lang', (e, code) => { if (fromWindow(e) && typeof code === 'string') setLang(code.slice(0, 8)); });
+  ipcMain.handle('sim:settings', (e) => (fromWindow(e) ? settings.all() : null));
+  ipcMain.handle('sim:set-setting', (e, key, value) => (fromWindow(e) ? settings.set(String(key), value) : false));
   ipcMain.handle('sim:status', (e) => (fromWindow(e) ? { accounts: readers().length, exactPlayers: store.size() } : null));
   const offLang = onLangChange(() => { if (win && !win.isDestroyed()) { win.setTitle(t('sim.win.title')); win.loadURL(pageUrl()).catch(() => {}); } });
   let origin = '';
@@ -311,10 +316,10 @@ function createSimulator({
   // account is open, and one profile at a time through the reader's own rate limit (10 s apart, 2 minutes back-off).
   let passing = false;
   const refreshPass = async () => {
-    if (passing || !opponents.due || !readers().length) return;
+    if (passing || !opponents.due || !readers().length || !settings.get('autoRead')) return;
     passing = true;
     try {
-      await profiles.runRefreshPass({ nicks: opponents.due(), readExact, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) });
+      await profiles.runRefreshPass({ nicks: opponents.due(), readExact, sleep: pause, active: () => settings.get('autoRead') });
     } finally {
       passing = false;
     }
@@ -355,9 +360,10 @@ function createSimulator({
     store,
     ingest,
     readExact,
+    refreshPass,
     win: () => win,
     lookup,
-    close: () => { clearInterval(timer); clearInterval(passTimer); offLang?.(); for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste', 'sim:cafe', 'sim:set-lang', 'sim:accounts']) ipcMain.removeHandler(ch); if (win && !win.isDestroyed()) win.close(); web.close(); },
+    close: () => { clearInterval(timer); clearInterval(passTimer); offLang?.(); for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste', 'sim:cafe', 'sim:set-lang', 'sim:accounts', 'sim:settings', 'sim:set-setting']) ipcMain.removeHandler(ch); if (win && !win.isDestroyed()) win.close(); web.close(); },
     mainWin,
     // registers the profile reader before the account loads the game, like the other game-page readers
     onSlotCreated(_id, view) {

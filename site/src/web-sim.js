@@ -47,5 +47,8 @@
     async readExact() { return { status: 'offline' }; },
     async paste() { return { ok: false, error: 'network' }; },
     async status() { return { accounts: 0, exactPlayers: 0 }; },
+    // no game account in a browser, so there is no background reading to switch
+    async settings() { return { autoRead: false }; },
+    async setSetting() { return false; },
   };
 })();

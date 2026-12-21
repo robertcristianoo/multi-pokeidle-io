@@ -179,11 +179,12 @@ function createProfileStore({ file, now = () => Date.now() }) {
 // game's own pause (backoffMs) when it asks to slow down, and at most maxReads players per pass. A pass stops when no account is open.
 const REFRESH_GAP_MS = 10000;
 const REFRESH_BACKOFF_MS = 120000;
-async function runRefreshPass({ nicks, readExact, sleep, maxReads = 6, gapMs = REFRESH_GAP_MS, backoffMs = REFRESH_BACKOFF_MS }) {
+async function runRefreshPass({ nicks, readExact, sleep, active = () => true, maxReads = 6, gapMs = REFRESH_GAP_MS, backoffMs = REFRESH_BACKOFF_MS }) {
   let reads = 0;
   for (const nick of nicks) {
     if (reads >= maxReads) return { reads, stopped: 'limit' };
     for (let tries = 0; tries < 3; tries++) {
+      if (!active()) return { reads, stopped: 'off' }; // the switch can be turned off at any time
       const status = await readExact(nick);
       if (status === 'offline') return { reads, stopped: 'offline' };
       if (status === 'backoff') { await sleep(backoffMs); continue; }
