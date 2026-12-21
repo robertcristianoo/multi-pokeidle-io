@@ -12,16 +12,18 @@
   const LABELS = {
     especie: 'species', species: 'species',
     nivel: 'level', level: 'level',
-    potencia: 'power', power: 'power',
+    potencia: 'power', power: 'power', potency: 'power',
     qualidade: 'quality', quality: 'quality', calidad: 'quality',
     shiny: 'shiny',
     'z-move': 'zmove',
     categoria: 'category', category: 'category',
-    'tm aoe': 'aoe',
+    'tm aoe': 'aoe', 'aoe tm': 'aoe',
   };
   const REQUIRED = ['species', 'level', 'power', 'quality', 'shiny', 'zmove'];
 
   const fold = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  // The default passive is the species passive of the game's Pokédex (opts.passiveOf returns its id or null).
+  const defaultPassive = (opts, sp) => (opts && typeof opts.passiveOf === 'function' && sp ? opts.passiveOf(sp.id) || null : null);
   const alnum = (s) => fold(s).replace(/[^a-z0-9]/g, '');
   // "5,017" and "5.017" are both the integer 5017; anything else is not an integer
   const toInt = (s) => (/^\d{1,3}([.,]\d{3})+$|^\d+$/.test(s) ? Number(s.replace(/[.,]/g, '')) : null);
@@ -58,11 +60,14 @@
     let ivMissing = false;
     for (const cells of rows) {
       const idx = STAT_ROWS[cells[0].replace(/\s/g, '').toUpperCase()];
-      if (idx === undefined || cells.length !== 5) continue;
+      if (idx === undefined || (cells.length !== 5 && cells.length !== 4)) continue;
+      // the refine column is there only for the species that have refine; without it every refine is 0
+      const withRefine = cells.length === 5;
+      const rc = withRefine ? cells[2] : '0';
       const base = toInt(cells[1]);
-      const refine = cells[2] === '-' || cells[2] === '—' ? 0 : /^\+?\d{1,4}$/.test(cells[2]) ? Number(cells[2].replace('+', '')) : null;
-      const iv = toInt(cells[3]);
-      const current = toInt(cells[4]);
+      const refine = rc === '-' || rc === '—' ? 0 : /^\+?\d{1,4}$/.test(rc) ? Number(rc.replace('+', '')) : null;
+      const iv = toInt(withRefine ? cells[3] : cells[2]);
+      const current = toInt(withRefine ? cells[4] : cells[3]);
       if (base === null || current === null) continue;
       if (iv === null) { ivMissing = true; continue; }
       stat[idx] = { base, refine, iv, current };
@@ -116,7 +121,7 @@
     if (zmove !== null && !entrySpecies.t.includes(zmove)) warnings.push('zmove-type');
     const entry = {
       source: 'custom', especie: entrySpecies.id, nivel: level, shiny, potencia: Number(pw[1]), qualidade: quality,
-      ivs, refino, zmove, fisico, aoe, zInicial, passiva: null, nota: null, estimado: false, check: 'unchecked',
+      ivs, refino, zmove, fisico, aoe, zInicial, passiva: defaultPassive(opts, entrySpecies), nota: null, estimado: false, check: 'unchecked',
     };
     // self-check: the printed stats are the game's own, at the real level; the same function as the fight computes them
     const computed = opts && typeof opts.statsOf === 'function' ? opts.statsOf(entry, level) : null;
