@@ -43,31 +43,31 @@ app.whenReady().then(async () => {
     check(/MIT License/.test(notices) && /Copyright \(c\) 2026 briaoAle/.test(notices) && /included in all\s+copies/.test(notices) && /Renat3x/.test(notices), 'the notices file carries the MIT text of the copied code and credits both authors');
     server.close();
 
-    // the opponent teams: a saved tracker reading replaces the bundled snapshot, and a poor reading is not saved
+    // the opponent teams: the reading the web page publishes is downloaded once (one request), a saved one replaces the bundled snapshot,
+    // a download that is too small, too large, failed or older than the saved one is ignored
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pksim-')), 'opp.json');
-    const catalog = require('../src/simulator/tracker').loadCatalog();
-    const fakeTracker = (n) => async (url) => {
-      const u = new URL(url);
-      const route = u.pathname.split('/').pop();
-      const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
-      if (route === 'ladder') return ok({ temporada: '2026-12-13', linhas: Array.from({ length: n }, (_, i) => ({ posicao: i + 1, nick: 'p' + i, pontos: 1000 - i })) });
-      if (route === 'partidas') return ok({ partidas: [{ em: '2026-12-19T00:00:00Z' }] });
-      return ok({ eu: { pks: [{ id: 6, nivel: 700, shiny: 0, hp: 40000 }] } });
+    const PUBLISHED = 'https://robertcristianoo.github.io/multi-pokeidle-io/simulador/adversarios.json';
+    const reading = (n, lidoEm = new Date().toISOString()) => ({ lidoEm, fonte: 'tracker', jogadores: Array.from({ length: n }, (_, i) => ({ posicao: i + 1, nick: 'p' + i, pontos: 1000 - i, time: [] })) });
+    const fakeDownload = (body, { status = 200, raw = null } = {}) => {
+      const calls = [];
+      const fn = async (url) => { calls.push(url); return { ok: status === 200, status, text: async () => raw ?? JSON.stringify(body) }; };
+      fn.calls = calls;
+      return fn;
     };
-    const poor = createOpponents({ file, fetchFn: fakeTracker(5), catalog });
+    const poor = createOpponents({ file, fetchFn: fakeDownload(reading(5)) });
     check(poor.stale() && poor.body() === null, 'with no saved reading the teams come from the bundled snapshot');
-    check((await poor.refresh()) === false && !fs.existsSync(file), 'a reading with only a few players is not saved');
-    const opp = createOpponents({ file, fetchFn: fakeTracker(30), catalog });
-    check((await opp.refresh()) === true && !opp.stale() && JSON.parse(opp.body()).jogadores.length === 30, 'a good reading is saved and no longer stale');
-    check(createOpponents({ file, fetchFn: fakeTracker(30), catalog, now: () => Date.now() + 2 * 3600 * 1000 }).stale(), 'a reading older than an hour is stale');
-    let asked = null;
-    const probe = createOpponents({ file, catalog, collect: async (o) => { asked = o; return { jogadores: [], lidoEm: new Date().toISOString() }; } });
-    await probe.refresh();
-    check(asked.limit === 1000 && asked.signal instanceof AbortSignal, 'the reading asks for the top 1000 by default');
-    const shorter = createOpponents({ file, catalog, collect: async () => ({ jogadores: Array.from({ length: 25 }, (_, i) => ({ posicao: i + 1, nick: 'q' + i, pontos: 1, time: [] })), parcial: true, motivo: 'throttled', lidoEm: new Date().toISOString() }) });
-    check((await shorter.refresh()) === false && JSON.parse(shorter.body()).jogadores.length === 30, 'a reading cut short does not replace a longer saved one');
-    const longer = createOpponents({ file, catalog, collect: async () => ({ jogadores: Array.from({ length: 40 }, (_, i) => ({ posicao: i + 1, nick: 'r' + i, pontos: 1, time: [] })), parcial: true, motivo: 'time', lidoEm: new Date().toISOString() }) });
-    check((await longer.refresh()) === true && JSON.parse(longer.body()).jogadores.length === 40, 'a cut-short reading that is longer than the saved one is kept');
+    check((await poor.refresh()) === false && !fs.existsSync(file), 'a download with only a few players is not saved');
+    const fetchGood = fakeDownload(reading(30));
+    const opp = createOpponents({ file, fetchFn: fetchGood });
+    check((await opp.refresh()) === true && !opp.stale() && JSON.parse(opp.body()).jogadores.length === 30, 'a good download is saved and no longer stale');
+    check(fetchGood.calls.length === 1 && fetchGood.calls[0] === PUBLISHED, 'the deck asks for the published file once, not the tracker ladder');
+    check(createOpponents({ file, fetchFn: fakeDownload(reading(30)), now: () => Date.now() + 2 * 3600 * 1000 }).stale(), 'a reading older than an hour is stale');
+    check((await createOpponents({ file, fetchFn: fakeDownload(reading(40, new Date(Date.now() - 3600e3).toISOString())) }).refresh()) === false && JSON.parse(opp.body()).jogadores.length === 30, 'a download older than the saved reading does not replace it');
+    const newer = createOpponents({ file, fetchFn: fakeDownload(reading(40, new Date(Date.now() + 3600e3).toISOString())) });
+    check((await newer.refresh()) === true && JSON.parse(newer.body()).jogadores.length === 40, 'a newer download replaces the saved one');
+    check((await createOpponents({ file, fetchFn: fakeDownload(null, { status: 503 }) }).refresh()) === false, 'a failed download is ignored');
+    check((await createOpponents({ file, fetchFn: fakeDownload(null, { raw: 'x'.repeat(9 * 1024 * 1024) }) }).refresh()) === false, 'a download over the size limit is ignored');
+    check((await createOpponents({ file, fetchFn: fakeDownload(null, { raw: 'not json' }) }).refresh()) === false, 'a download that is not JSON is ignored');
     const srv = createStaticServer(WEB_DIR, { '/simulador/adversarios.json': () => opp.body() });
     const served = await get((await srv.start()) + '/simulador/adversarios.json?x=1');
     check(JSON.parse(served.body).fonte === 'tracker', 'the server serves the saved reading in place of the snapshot file');

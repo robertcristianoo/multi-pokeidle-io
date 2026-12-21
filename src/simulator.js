@@ -17,8 +17,12 @@ const START_PAGE = '/deck/';
 const SHARED = { '/shared/i18n/': path.join(__dirname, 'i18n') };
 const SHARED_FILES = { '/shared/ui-i18n.js': path.join(__dirname, 'ui', 'i18n.js') };
 const OPPONENTS_ROUTE = '/simulador/adversarios.json';
-const MAX_AGE_MS = 60 * 60 * 1000; // the tracker is read again when the saved reading is older than this
-const REFRESH_TIMEOUT_MS = 20 * 60 * 1000; // hard cap on one reading of the tracker (the collector stops by itself earlier)
+const MAX_AGE_MS = 60 * 60 * 1000; // the published reading is asked for again when the saved one is older than this (and at most this often)
+// The reading the deck downloads: the same file the web page uses (the GitHub workflow publishes it every six hours). About 2 MB for 2000 players.
+const PUBLISHED_URL = 'https://robertcristianoo.github.io/multi-pokeidle-io/simulador/adversarios.json';
+const PUBLISHED_MAX_BYTES = 8 * 1024 * 1024;
+const PUBLISHED_TIMEOUT_MS = 60 * 1000;
+const MIN_PLAYERS = 20; // a reading with fewer players is not used
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -120,12 +124,16 @@ function createStaticServer(root = WEB_DIR, overrides = {}, { shared = {}, share
   };
 }
 
-// The opponent teams: the last reading of the tracker, kept in the user data folder. Without one (first run, or the tracker is
+// The opponent teams: the reading the GitHub workflow publishes every six hours with the web page (the top 2000 of the ladder, read
+// from the tracker once for everybody), kept in the user data folder. The deck downloads that one file instead of reading the tracker
+// itself: a full reading is about 4,000 requests, and every deck would repeat it. Without a saved reading (first run, or the site is
 // unreachable) the page falls back to the snapshot that ships with the app.
-// `collect` reads the tracker (injectable for tests); `limit` is how many of the top players are read.
-function createOpponents({ file, fetchFn = fetch, catalog = null, store = null, now = () => Date.now(), limit = tracker.DEFAULT_LIMIT, collect = tracker.collectTop }) {
+// `fetchFn` and `url` are injectable for tests. A download that is not a reading of at least MIN_PLAYERS players, or that is older than
+// the one saved, is ignored.
+function createOpponents({ file, fetchFn = fetch, url = PUBLISHED_URL, store = null, now = () => Date.now() }) {
   let cache = null;
   let pending = null;
+  let lastTry = 0; // when the deck last asked for the published reading (it asks again after MAX_AGE_MS, whatever the answer)
   const load = () => {
     if (cache) return cache;
     try {
@@ -144,24 +152,29 @@ function createOpponents({ file, fetchFn = fetch, catalog = null, store = null, 
     },
     // the players still worth reading from the game, most important first
     wanted: () => (load() && store ? store.needsRead(store.merge(load().reading)) : []),
-    stale: () => !load() || now() - load().at > MAX_AGE_MS,
-    // one reading at a time; resolves true when a new reading was saved
+    stale: () => !load() || now() - Math.max(load().at, lastTry) > MAX_AGE_MS,
+    // one download at a time; resolves true when a newer reading was saved
     refresh() {
+      lastTry = now();
       pending ??= (async () => {
         try {
+          const r = await fetchFn(url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(PUBLISHED_TIMEOUT_MS) });
+          if (!r.ok) return false;
+          const text = await r.text();
+          if (text.length > PUBLISHED_MAX_BYTES) return false;
+          const reading = JSON.parse(text);
+          if (!Array.isArray(reading.jogadores) || reading.jogadores.length < MIN_PLAYERS) return false;
+          const at = Date.parse(reading.lidoEm);
+          if (!Number.isFinite(at)) return false;
           const current = load();
-          const out = await collect({ fetchFn, catalog: (catalog ??= tracker.loadCatalog()), limit, signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS) });
-          if (out.jogadores.length < 20) return false; // a tracker answering with almost nothing is not a reading
-          // a reading cut short (the tracker kept asking to slow down, or the time ran out) does not replace a longer one
-          if (out.parcial) console.warn(`simulator: tracker reading stopped early (${out.motivo}) with ${out.jogadores.length} players`);
-          if (out.parcial && current && current.reading.jogadores.length > out.jogadores.length) return false;
-          const raw = Buffer.from(JSON.stringify(out));
+          if (current && current.at >= at) return false; // the saved reading is as new: nothing to replace
+          const raw = Buffer.from(text);
           fs.mkdirSync(path.dirname(file), { recursive: true });
           fs.writeFileSync(file, raw);
-          cache = { body: raw, reading: out, at: Date.parse(out.lidoEm) };
+          cache = { body: raw, reading, at };
           return true;
         } catch (err) {
-          console.error('simulator: could not read the tracker:', err.message);
+          console.error('simulator: could not download the published reading:', err.message);
           return false;
         } finally {
           pending = null;
