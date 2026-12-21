@@ -82,8 +82,9 @@ const DEFAULT_LIMIT = 2000; // players read by default: the top 2000 of the ladd
 const MAX_LIMIT = 2000;
 // At most two requests per second to the tracker: one request every 500 ms, shared by all the workers of a reading.
 const MIN_GAP_MS = 500;
-// A full reading of 2000 players is about 4,020 requests, so about 34 minutes at that pace: 45 minutes leaves room for the pauses.
-const MAX_RUN_MS = 45 * 60 * 1000; // a reading starts no new request after this long, and keeps what it has
+// Worst case for 2000 players: 20 ladder pages, 2000 latest matches, 2000 second matches (only when a Z-Move is unknown) = 6,020 requests,
+// about 50 minutes at two per second. The run starts no new request after 60 minutes, which leaves room for the pauses.
+const MAX_RUN_MS = 60 * 60 * 1000; // a reading starts no new request after this long, and keeps what it has
 const RETRY_DELAY_MS = 2000;
 const MAX_DELAY_MS = 60000;
 
@@ -148,24 +149,45 @@ function zMovesOf(detail) {
   return zmoves;
 }
 
-// The team a player used in their latest match that has a turn-by-turn log, as estimated entries (null when the tracker has no match
-// or no team of theirs). A match without a log (older than the log) is skipped for the next one, up to MATCH_TRIES matches.
+// A match is valid when its turn-by-turn log has hits (older matches predate the log).
+const hasLog = (d) => !!d && Array.isArray(d.golpes) && d.golpes.length > 0;
+// The team a player used in their latest valid match, as estimated entries (null when the tracker has no match or no team of theirs).
+// A slot whose Z-Move the latest match does not show is read again from the match before it, but only when such a slot exists, and only
+// when that match has the same Pokémon in the same slot: a Pokémon that used no Z-Move stays unknown (null), never the first type.
+// At most MATCH_TRIES match details are read for a player, so a stretch of matches without a log is skipped.
 const MATCH_TRIES = 3;
 async function collectPlayer({ fetchFn = fetch, catalog, nick, signal, policy }) {
   const list = await getJson(fetchFn, 'partidas', { nick }, { signal, policy });
-  const matches = (Array.isArray(list.partidas) ? list.partidas : []).filter((m) => m && m.em).slice(0, MATCH_TRIES);
-  let detail = null;
-  for (const m of matches) {
-    const d = await getJson(fetchFn, 'partida', { nick, em: m.em }, { signal, policy });
-    detail ??= d;
-    if (Array.isArray(d.golpes) && d.golpes.length) {
-      detail = d;
-      break;
+  const matches = (Array.isArray(list.partidas) ? list.partidas : []).filter((m) => m && m.em);
+  let tries = 0;
+  let next = 0;
+  let fallback = null; // the latest match, when no valid one is found
+  const nextValid = async () => {
+    while (next < matches.length && tries < MATCH_TRIES) {
+      const d = await getJson(fetchFn, 'partida', { nick, em: matches[next++].em }, { signal, policy });
+      tries++;
+      if (hasLog(d)) return d;
+      fallback ??= d;
+    }
+    return null;
+  };
+  const first = (await nextValid()) || fallback;
+  if (!first || !first.eu || !Array.isArray(first.eu.pks)) return null;
+  const zmoves = zMovesOf(first);
+  const slots = first.eu.pks.slice(0, 5).map((pk, slot) => ({ slot, pk, entry: estimateEntry(catalog, pk, { zmove: zmoves.get(slot) ?? null }) }));
+  const unknown = slots.filter((s) => s.entry && !s.entry.zmove && hasLog(first));
+  if (unknown.length && hasLog(first)) {
+    const second = await nextValid();
+    if (second && second.eu && Array.isArray(second.eu.pks)) {
+      const zmoves2 = zMovesOf(second);
+      for (const s of unknown) {
+        const same = second.eu.pks[s.slot] && second.eu.pks[s.slot].id === s.pk.id;
+        const z = same ? zmoves2.get(s.slot) : undefined;
+        if (z) s.entry.zmove = z;
+      }
     }
   }
-  if (!detail || !detail.eu || !Array.isArray(detail.eu.pks)) return null;
-  const zmoves = zMovesOf(detail);
-  const team = detail.eu.pks.slice(0, 5).map((pk, slot) => estimateEntry(catalog, pk, { zmove: zmoves.get(slot) ?? null })).filter(Boolean);
+  const team = slots.map((s) => s.entry).filter(Boolean);
   return team.length ? team : null;
 }
 

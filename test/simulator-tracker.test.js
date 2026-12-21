@@ -63,6 +63,28 @@ app.whenReady().then(async () => {
     const withLog = await T.collectPlayer({ fetchFn: fakeLog, catalog: cat, nick: 'x' });
     check(withLog.map((p) => p.especie + ':' + p.zmove).join() === '411:ROCK,445:null' && logCalls.join() === 'partidas,partida:A,partida:B', 'the team takes its Z-Move from the first match with a log; a slot with no Z-Move in that match is unknown');
 
+    // a slot the latest match leaves without a Z-Move is read from the match before, the same Pokémon in the same slot only; the
+    // match before is not read at all when every slot is already known
+    const twoLogs = (hits) => ({ eu: { pks: [{ id: 411, nivel: 750, shiny: 0, hp: 40000 }, { id: 445, nivel: 578, shiny: 0, hp: 30000 }] }, tabelaGolpes: [{ nome: 'Z-Move ROCK', tipo: 'ROCK' }, { nome: 'Z-Move FIRE', tipo: 'FIRE' }], golpes: hits.map((slot, k) => [1000 + k, 0, slot, 0, slot === 0 ? 0 : 1, 100, 1, 100]) });
+    const pairCalls = [];
+    const pairs = (details) => async (url) => {
+      const u = new URL(url);
+      const route = u.pathname.split('/').pop();
+      const em = u.searchParams.get('em');
+      pairCalls.push(route + (em ? ':' + em : ''));
+      const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
+      if (route === 'partidas') return ok({ partidas: [{ em: 'A' }, { em: 'B' }, { em: 'C' }] });
+      return ok(details[em]);
+    };
+    const onlyA = await T.collectPlayer({ fetchFn: pairs({ A: twoLogs([0]), B: twoLogs([1]) }), catalog: cat, nick: 'x' });
+    check(onlyA.map((p) => p.zmove).join() === 'ROCK,FIRE' && pairCalls.join() === 'partidas,partida:A,partida:B', 'a slot the latest match does not show takes its Z-Move from the match before, and the match after it is not read');
+    pairCalls.length = 0;
+    const done = await T.collectPlayer({ fetchFn: pairs({ A: twoLogs([0, 1]), B: twoLogs([1]) }), catalog: cat, nick: 'x' });
+    check(done.map((p) => p.zmove).join() === 'ROCK,FIRE' && pairCalls.join() === 'partidas,partida:A', 'a team whose Z-Moves are all in the latest match reads no other match');
+    pairCalls.length = 0;
+    const other = await T.collectPlayer({ fetchFn: pairs({ A: twoLogs([0]), B: { eu: { pks: [{ id: 3006, nivel: 600, shiny: 0, hp: 40000 }, { id: 445, nivel: 578, shiny: 0, hp: 30000 }] }, tabelaGolpes: [{ nome: 'Z-Move FIRE', tipo: 'FIRE' }], golpes: [[1000, 0, 0, 0, 0, 100, 1, 100]] } }), catalog: cat, nick: 'x' });
+    check(other[1].zmove === null, 'a slot whose Pokémon changed in the match before is not filled from it (it stays unknown)');
+
     // the collector, with a fake tracker
     const calls = [];
     const fake = async (url) => {
