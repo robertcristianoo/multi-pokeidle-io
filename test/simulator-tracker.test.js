@@ -83,7 +83,7 @@ app.whenReady().then(async () => {
     check(calls.every((u) => u.startsWith(T.API)), 'only the tracker is contacted');
     check(out.parcial === undefined && out.motivo === undefined, 'a reading that ends with the ladder is not marked partial');
 
-    // paging: the default limit is 1000 players, read as 10 ladder pages of 100
+    // paging: the default limit is 2000 players, read as 20 ladder pages of 100; a shorter ladder ends the reading
     const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
     const param = (u, k) => new URL(u).searchParams.get(k);
     const world = (ladderCalls, { total = 1000, failPlayer = null, throttleFrom = null, throttleAlways = false, retryAfterOnce = null, tooMany = null } = {}) => {
@@ -117,9 +117,17 @@ app.whenReady().then(async () => {
 
     const pages = [];
     const w1 = world(pages);
-    const full = await T.collectTop({ fetchFn: w1.fetchFn, catalog: cat, sleep: w1.sleep, clock: w1.clock, now: () => new Date('2026-12-19T12:00:00Z') });
-    check(pages.length === 10 && pages.every((c, i) => c.p === i && c.lim === 100), 'the default limit reads the ladder in 10 pages of 100 rows, in order');
+    const full = await T.collectTop({ fetchFn: w1.fetchFn, catalog: cat, limit: 1000, sleep: w1.sleep, clock: w1.clock, now: () => new Date('2026-12-19T12:00:00Z') });
+    check(pages.length === 10 && pages.every((c, i) => c.p === i && c.lim === 100), 'a limit of 1000 reads the ladder in 10 pages of 100 rows, in order');
     check(full.jogadores.length === 1000 && full.jogadores[0].posicao === 1 && full.jogadores[999].posicao === 1000 && !full.parcial, 'the top 1000 come back with their positions');
+    const wide = [];
+    const w4 = world(wide, { total: 2500 });
+    const top2k = await T.collectTop({ fetchFn: w4.fetchFn, catalog: cat, sleep: w4.sleep, clock: w4.clock });
+    check(T.DEFAULT_LIMIT === 2000 && wide.length === 20 && top2k.jogadores.length === 2000 && top2k.jogadores[1999].posicao === 2000 && !top2k.parcial, 'the default reading is the top 2000, in 20 pages');
+    let pace = 0;
+    const w5 = world([]);
+    await T.collectTop({ fetchFn: (...a) => { pace++; return w5.fetchFn(...a); }, catalog: cat, limit: 20, sleep: w5.sleep, clock: w5.clock });
+    check(w5.clock() >= (pace - 1) * 500, `requests leave at most two per second (${pace} requests take at least ${(pace - 1) * 500} ms)`);
     const short = [];
     const w2 = world(short);
     const part = await T.collectTop({ fetchFn: w2.fetchFn, catalog: cat, limit: 250, sleep: w2.sleep, clock: w2.clock });

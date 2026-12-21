@@ -77,18 +77,30 @@ function statsOf(catalog, entry) {
 }
 
 // Limits of a reading. HTTP 429 and 5xx answers are retried after a wait that doubles from RETRY_DELAY_MS (or Retry-After).
-const PAGE_SIZE = 100; // the tracker answers at most this many ladder rows per request
-const DEFAULT_LIMIT = 1000; // players read by default: the top of the ladder
-const MAX_RUN_MS = 15 * 60 * 1000; // a reading starts no new request after this long, and keeps what it has
+const PAGE_SIZE = 100; // the tracker answers at most 100 ladder rows per request, whatever `limite` asks for (measured)
+const DEFAULT_LIMIT = 2000; // players read by default: the top 2000 of the ladder (the ladder has about 24,000 players)
+const MAX_LIMIT = 2000;
+// At most two requests per second to the tracker: one request every 500 ms, shared by all the workers of a reading.
+const MIN_GAP_MS = 500;
+// A full reading of 2000 players is about 4,020 requests, so about 34 minutes at that pace: 45 minutes leaves room for the pauses.
+const MAX_RUN_MS = 45 * 60 * 1000; // a reading starts no new request after this long, and keeps what it has
 const RETRY_DELAY_MS = 2000;
 const MAX_DELAY_MS = 60000;
 
 const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Shared state of one reading: the retry count, the clock and sleep (injectable for tests), and the time until which
-// every request waits because the tracker asked for a pause.
-function newPolicy({ retries = 3, sleep = realSleep, clock = () => Date.now() } = {}) {
-  return { retries, sleep, clock, pausedUntil: 0 };
+// Shared state of one reading: the retry count, the clock and sleep (injectable for tests), the time until which every request
+// waits because the tracker asked for a pause, and the time the next request may leave (one request every gapMs at most).
+function newPolicy({ retries = 3, sleep = realSleep, clock = () => Date.now(), gapMs = MIN_GAP_MS } = {}) {
+  return { retries, sleep, clock, gapMs, pausedUntil: 0, nextAt: 0 };
+}
+
+// Reserves the moment of the next request. Workers call this in turn, so concurrent requests queue up instead of leaving together.
+function reserveSlot(policy) {
+  const now = policy.clock();
+  const at = Math.max(now, policy.pausedUntil, policy.nextAt);
+  policy.nextAt = at + policy.gapMs;
+  return at - now;
 }
 
 // Milliseconds to wait before the next try: the Retry-After header when the tracker sends one, else a doubling wait.
@@ -103,7 +115,7 @@ function retryDelay(r, attempt) {
 async function getJson(fetchFn, route, params, { signal, policy = newPolicy() } = {}) {
   const url = API + route + '?' + new URLSearchParams(params).toString();
   for (let attempt = 0; ; attempt++) {
-    const wait = policy.pausedUntil - policy.clock();
+    const wait = reserveSlot(policy);
     if (wait > 0) await policy.sleep(wait);
     const r = await fetchFn(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
     if (r.ok) {
@@ -161,8 +173,8 @@ async function collectPlayer({ fetchFn = fetch, catalog, nick, signal, policy })
 // Requests run `concurrency` at a time. A player whose request keeps failing is skipped, so one bad answer never stops the
 // reading. When the tracker keeps answering HTTP 429, or the run passes `maxMs`, the reading stops early and is marked
 // `parcial` with its `motivo`, keeping the players already read.
-async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, concurrency = 3, retries = 3, maxMs = MAX_RUN_MS, sleep = realSleep, clock = () => Date.now(), signal, onProgress = () => {}, now = () => new Date() } = {}) {
-  const policy = newPolicy({ retries, sleep, clock });
+async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, concurrency = 3, retries = 3, maxMs = MAX_RUN_MS, gapMs = MIN_GAP_MS, sleep = realSleep, clock = () => Date.now(), signal, onProgress = () => {}, now = () => new Date() } = {}) {
+  const policy = newPolicy({ retries, sleep, clock, gapMs });
   const ctx = { fetchFn, signal, policy };
   const stop = { reason: null };
   const deadline = clock() + maxMs;
@@ -214,4 +226,4 @@ async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, con
   return out;
 }
 
-module.exports = { API, DEFAULT_LIMIT, battleLevel, realLevelOf, loadCatalog, estimateEntry, statsOf, zMovesOf, collectPlayer, collectTop, KEYS };
+module.exports = { API, DEFAULT_LIMIT, MAX_LIMIT, MIN_GAP_MS, battleLevel, realLevelOf, loadCatalog, estimateEntry, statsOf, zMovesOf, collectPlayer, collectTop, KEYS };

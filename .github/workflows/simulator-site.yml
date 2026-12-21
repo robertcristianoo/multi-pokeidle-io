@@ -29,6 +29,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 60 # a reading of the top 2000 takes about 34 minutes at the tracker's pace
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
