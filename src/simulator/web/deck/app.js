@@ -33,6 +33,16 @@
     return img;
   }
   const nameOf = (entry) => U.SPECIES.get(entry.especie)?.n || String(entry.especie);
+  // the name as the game writes it on its cards: a sparkle and "Shiny" for a shiny, and the total refine as "+N"
+  function fullName(entry) {
+    const refine = (entry.refino || []).reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
+    return (entry.shiny ? '✨ ' + t('sim.ui.shiny') + ' ' : '') + nameOf(entry) + (refine > 0 ? ' +' + refine : '');
+  }
+  // attack range in squares, from the base stats: 1 is melee, 2 to 4 is ranged
+  function rangeOf(entry) {
+    const sp = U.SPECIES.get(entry.especie);
+    return sp && window.PokeIdleTabuleiro ? window.PokeIdleTabuleiro.alcance(sp.b) : 0;
+  }
 
   // ---------- teams ----------
   function autoPlace(team) {
@@ -71,16 +81,21 @@
     const card = el('div', 'pk');
     card.append(sprite(e, 'pkimg'));
     const info = el('div', 'pkinfo');
-    info.append(el('div', 'pkname', nameOf(e)));
+    info.append(el('div', 'pkname', fullName(e)));
     const types = el('div', 'pktypes');
     for (const id of U.SPECIES.get(e.especie)?.t || []) types.append(typeChip(id));
     if (types.children.length) info.append(types);
     const meta = el('div', 'pkmeta');
     meta.append(el('span', '', `P${e.potencia}`), el('span', '', `Q ${e.qualidade.toFixed(3)}`));
-    if (e.shiny) meta.append(el('span', 'shiny', '✦'));
+    const range = rangeOf(e);
+    if (range) {
+      const chip = el('span', 'rng', range === 1 ? t('sim.ui.melee') : t('sim.ui.ranged', { n: range }));
+      chip.title = range === 1 ? t('sim.ui.melee.tip') : t('sim.ui.ranged.tip', { n: range });
+      meta.append(chip);
+    }
     info.append(meta);
-    const chip = passiveChip(e);
-    if (chip) info.append(chip);
+    const passive = passiveChip(e);
+    if (passive) info.append(passive);
     card.append(info);
     const lvl = el('div', 'pklvl', nf.format(e.nivel));
     lvl.title = t('sim.ui.level', { n: nf.format(e.nivel) });
@@ -264,7 +279,7 @@
     $('#cnt-opp').textContent = S.mode === 'one' && S.opp ? S.opp.entries.length : 0;
     const selTeam = S.sel ? sideTeam(S.sel.side) : null;
     const selEntry = selTeam && selTeam.entries[S.sel.idx];
-    $('#sel-name').textContent = selEntry ? nameOf(selEntry) : t('sim.ui.sel.none');
+    $('#sel-name').textContent = selEntry ? fullName(selEntry) : t('sim.ui.sel.none');
     const board = $('#board');
     board.replaceChildren();
     const [c0, c1] = T.colunas;
@@ -282,7 +297,7 @@
         if (idx >= 0) {
           btn.append(sprite(team.entries[idx], 'cellimg'));
           const pas = passiveOfEntry(team.entries[idx]);
-          btn.title = pas ? `${nameOf(team.entries[idx])} · ${pas.name}` : nameOf(team.entries[idx]);
+          btn.title = pas ? `${fullName(team.entries[idx])} · ${pas.name}` : fullName(team.entries[idx]);
           if (S.sel && S.sel.side === side && S.sel.idx === idx) btn.classList.add('sel');
         }
         btn.onclick = () => onCell(side, casa, idx);
@@ -551,7 +566,7 @@
       const row = el('div', 'stat');
       row.append(sprite(e, 'pkimg small'));
       const info = el('div', 'statinfo');
-      info.append(el('b', '', nameOf(e)));
+      info.append(el('b', '', fullName(e)));
       const nums = el('div', 'nums');
       nums.append(el('span', '', `${t('sim.ui.dmg')} ${compact.format(st.dano)}`), el('span', '', `${t('sim.ui.kos')} ${st.abates.toFixed(1)}`), el('span', '', `${t('sim.ui.fall')} ${Math.round(st.caiu * 100)}%`));
       info.append(nums);
@@ -691,7 +706,7 @@
       const row = el('div', 'stat');
       row.append(sprite(e, 'pkimg small'));
       const info = el('div', 'statinfo');
-      info.append(el('b', '', nameOf(e)));
+      info.append(el('b', '', fullName(e)));
       const nums = el('div', 'nums');
       nums.append(el('span', '', `${t('sim.ui.dmg')} ${compact.format(avg((s) => s.dano))}`), el('span', '', `${t('sim.ui.kos')} ${avg((s) => s.abates).toFixed(1)}`), el('span', '', `${t('sim.ui.fall')} ${Math.round(avg((s) => s.caiu) * 100)}%`));
       info.append(nums);
@@ -944,7 +959,7 @@
         if (k < 0) { g.append(el('span', 'mt gone')); continue; }
         const c = el('span', 'mt' + (f === 0 ? ' front' : ''));
         const e = byCell.get(k);
-        if (e) { c.classList.add('has'); c.append(sprite(e, 'mtimg')); c.title = nameOf(e); }
+        if (e) { c.classList.add('has'); c.append(sprite(e, 'mtimg')); c.title = fullName(e); }
         g.append(c);
       }
     }
