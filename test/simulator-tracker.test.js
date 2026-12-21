@@ -36,10 +36,32 @@ app.whenReady().then(async () => {
 
     const e = T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 90000 });
     check(e.qualidade >= 0.8 && e.qualidade <= 1.8 && e.potencia >= 1 && e.potencia <= 5 && e.ivs.every((v) => v >= 1 && v <= 32) && Number.isInteger(e.nivel), 'an estimate always fits the ranges the simulator accepts');
-    const z = T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 90000 }, { zTypes: new Set(['FLYING']) });
-    check(z.zmove === 'FLYING' && T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 90000 }).zmove === 'FIRE', 'the Z-Move is the type the team used when the Pokémon has it, else its first type');
+    const z = T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 90000 }, { zmove: 'FLYING' });
+    check(z.zmove === 'FLYING' && T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 90000 }).zmove === null, 'the Z-Move is the type read from the match, and stays unknown (null) when the match shows none');
+
+    // the Z-Move of each slot comes from its own hits in the turn-by-turn log (side 0 is the player; a passive hit is not a Z-Move)
+    const log = {
+      tabelaGolpes: [{ nome: 'Alloy Breaker', tipo: 'STEEL' }, { nome: 'Z-Move ROCK', tipo: 'ROCK' }, { nome: 'Burn', tipo: 'FIRE', passiva: 'burn' }],
+      golpes: [[1000, 0, 0, 1, 0, 5000, 1, 100], [2000, 0, 0, 1, 1, 9000, 1, 100], [3000, 1, 0, 0, 1, 9000, 1, 100], [4000, 0, 1, 0, 2, 100, 1, 100]],
+    };
+    check([...T.zMovesOf(log)].join() === '0,ROCK' && T.zMovesOf({}).size === 0, 'a slot gets the Z-Move of its own hit on the player side; the opponent side and the passive hits give none');
     check(typeof z.fisico === 'boolean', 'the Z-Move category is set from attack against special attack');
     check(T.estimateEntry(cat, { id: 999999, nivel: 700, shiny: false, hp: 90000 }) === null && T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 0 }) === null, 'an unknown species or a missing HP gives nothing');
+
+    // a match without a log is skipped for the next one, and the Z-Move comes from the match that has one
+    const logCalls = [];
+    const fakeLog = async (url) => {
+      const u = new URL(url);
+      const route = u.pathname.split('/').pop();
+      const em = u.searchParams.get('em');
+      logCalls.push(route + (em ? ':' + em : ''));
+      const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
+      if (route === 'partidas') return ok({ partidas: [{ em: 'A' }, { em: 'B' }] });
+      if (em === 'A') return ok({ eu: { pks: [{ id: 411, nivel: 750, shiny: 0, hp: 40000 }, { id: 445, nivel: 578, shiny: 0, hp: 30000 }] } });
+      return ok({ eu: { pks: [{ id: 411, nivel: 750, shiny: 0, hp: 40000 }, { id: 445, nivel: 578, shiny: 0, hp: 30000 }] }, ...log });
+    };
+    const withLog = await T.collectPlayer({ fetchFn: fakeLog, catalog: cat, nick: 'x' });
+    check(withLog.map((p) => p.especie + ':' + p.zmove).join() === '411:ROCK,445:null' && logCalls.join() === 'partidas,partida:A,partida:B', 'the team takes its Z-Move from the first match with a log; a slot with no Z-Move in that match is unknown');
 
     // the collector, with a fake tracker
     const calls = [];

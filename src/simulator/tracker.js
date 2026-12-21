@@ -40,10 +40,10 @@ function loadCatalog(webDir = path.join(__dirname, 'web')) {
 
 // One tracker Pokémon ({id, nivel, shiny, hp}) -> an entry for the simulator, or null when the species is unknown.
 // `hp` is the PvP hit points (combat HP x1.5) from the match detail.
-// `zTypes` is the set of Z-Move types the team used in that match (the tracker lists the moves of a team, not whose they are).
-// Ranked teams almost always carry a Z-Move on every Pokémon, so each one gets the type it shares with that list, else its first type;
-// it is the physical kind when its attack is higher than its special attack, which is how the game's own Z-Moves split.
-function estimateEntry(catalog, pk, { zTypes = null } = {}) {
+// `zmove` is the Z-Move type of this Pokémon in the match, read from the turn-by-turn log (see zMovesOf). It is null when the match
+// shows none: the Z-Move stays unknown instead of being guessed from the species. The physical kind is set when its attack is higher
+// than its special attack, which is how the game's own Z-Moves split.
+function estimateEntry(catalog, pk, { zmove = null } = {}) {
   const e = catalog.species.get(pk.id);
   if (!e || !(pk.nivel > 0) || !(pk.hp > 0)) return null;
   const nivel = realLevelOf(pk.nivel);
@@ -59,9 +59,7 @@ function estimateEntry(catalog, pk, { zTypes = null } = {}) {
     quality = Math.pow(k / POWER_MULT[i], 1 / 0.95);
   }
   quality = Math.round(Math.min(QUALITY_MAX, Math.max(QUALITY_MIN, quality)) * 1000) / 1000;
-  const entry = { especie: pk.id, nivel, shiny, potencia: power, qualidade: quality, ivs: KEYS.map(() => TYPICAL_IV), refino: KEYS.map(() => 0), nota: null, zmove: null, fisico: false, aoe: false, estimado: true };
-  const types = Array.isArray(e.t) ? e.t : [];
-  entry.zmove = (zTypes && types.find((x) => zTypes.has(x))) || types[0] || null;
+  const entry = { especie: pk.id, nivel, shiny, potencia: power, qualidade: quality, ivs: KEYS.map(() => TYPICAL_IV), refino: KEYS.map(() => 0), nota: null, zmove, fisico: false, aoe: false, estimado: true };
   const st = statsOf(catalog, entry);
   entry.fisico = !!st && st.atk > st.spAtk;
   return entry;
@@ -124,14 +122,38 @@ async function getJson(fetchFn, route, params, { signal, policy = newPolicy() } 
   }
 }
 
-// The team a player used in the latest match, as estimated entries (null when the tracker has no match or no team of theirs).
+// The Z-Move type each team slot used in a match, from its turn-by-turn log. A hit of the player's own side (lado 0) whose move is
+// named "Z-Move <TYPE>" and whose attacker is that slot gives the slot's Z-Move. A slot with no such hit is absent from the map:
+// the match does not show its Z-Move, which is not the same as having none.
+function zMovesOf(detail) {
+  const moves = Array.isArray(detail.tabelaGolpes) ? detail.tabelaGolpes : [];
+  const zmoves = new Map();
+  for (const hit of Array.isArray(detail.golpes) ? detail.golpes : []) {
+    const [, side, slot, , move] = hit;
+    const m = moves[move];
+    if (side === 0 && m && !m.passiva && /^Z-Move /.test(String(m.nome)) && !zmoves.has(slot)) zmoves.set(slot, String(m.tipo).toUpperCase());
+  }
+  return zmoves;
+}
+
+// The team a player used in their latest match that has a turn-by-turn log, as estimated entries (null when the tracker has no match
+// or no team of theirs). A match without a log (older than the log) is skipped for the next one, up to MATCH_TRIES matches.
+const MATCH_TRIES = 3;
 async function collectPlayer({ fetchFn = fetch, catalog, nick, signal, policy }) {
   const list = await getJson(fetchFn, 'partidas', { nick }, { signal, policy });
-  const latest = (Array.isArray(list.partidas) ? list.partidas : [])[0];
-  if (!latest || !latest.em) return null;
-  const detail = await getJson(fetchFn, 'partida', { nick, em: latest.em }, { signal, policy });
-  const zTypes = new Set((detail.eu && Array.isArray(detail.eu.golpes) ? detail.eu.golpes : []).filter((g) => g && /^Z-Move /.test(String(g.nome))).map((g) => String(g.tipo)));
-  const team = (detail.eu && Array.isArray(detail.eu.pks) ? detail.eu.pks : []).slice(0, 5).map((pk) => estimateEntry(catalog, pk, { zTypes })).filter(Boolean);
+  const matches = (Array.isArray(list.partidas) ? list.partidas : []).filter((m) => m && m.em).slice(0, MATCH_TRIES);
+  let detail = null;
+  for (const m of matches) {
+    const d = await getJson(fetchFn, 'partida', { nick, em: m.em }, { signal, policy });
+    detail ??= d;
+    if (Array.isArray(d.golpes) && d.golpes.length) {
+      detail = d;
+      break;
+    }
+  }
+  if (!detail || !detail.eu || !Array.isArray(detail.eu.pks)) return null;
+  const zmoves = zMovesOf(detail);
+  const team = detail.eu.pks.slice(0, 5).map((pk, slot) => estimateEntry(catalog, pk, { zmove: zmoves.get(slot) ?? null })).filter(Boolean);
   return team.length ? team : null;
 }
 
@@ -192,4 +214,4 @@ async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, con
   return out;
 }
 
-module.exports = { API, DEFAULT_LIMIT, battleLevel, realLevelOf, loadCatalog, estimateEntry, statsOf, collectPlayer, collectTop, KEYS };
+module.exports = { API, DEFAULT_LIMIT, battleLevel, realLevelOf, loadCatalog, estimateEntry, statsOf, zMovesOf, collectPlayer, collectTop, KEYS };
