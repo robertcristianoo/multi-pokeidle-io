@@ -17,6 +17,7 @@ const START_PAGE = '/deck/';
 const SHARED = { '/shared/i18n/': path.join(__dirname, 'i18n') };
 const SHARED_FILES = { '/shared/ui-i18n.js': path.join(__dirname, 'ui', 'i18n.js') };
 const OPPONENTS_ROUTE = '/simulador/adversarios.json';
+const REFRESH_PASS_MS = 30 * 60 * 1000; // saved teams the tracker shows out of date are read again this often, while an account is open
 const MAX_AGE_MS = 60 * 60 * 1000; // the published reading is asked for again when the saved one is older than this (and at most this often)
 // The reading the deck downloads: the same file the web page uses (the GitHub workflow publishes it every six hours). About 2 MB for 2000 players.
 const PUBLISHED_URL = 'https://robertcristianoo.github.io/multi-pokeidle-io/simulador/adversarios.json';
@@ -152,6 +153,8 @@ function createOpponents({ file, fetchFn = fetch, url = PUBLISHED_URL, store = n
     },
     // the players still worth reading from the game, most important first
     wanted: () => (load() && store ? store.needsRead(store.merge(load().reading)) : []),
+    // the saved teams to read again in the background (out of date, or older than a week)
+    due: () => (load() && store ? store.refreshDue(store.merge(load().reading)) : []),
     stale: () => !load() || now() - Math.max(load().at, lastTry) > MAX_AGE_MS,
     // one download at a time; resolves true when a newer reading was saved
     refresh() {
@@ -261,10 +264,11 @@ function createSimulator({
     const exact = rec && { ok: true, nick: rec.nick, source: 'exact', at: rec.at, entries: rec.entries };
     try {
       const entries = await tracker.collectPlayer({ catalog: (catalog ??= tracker.loadCatalog()), nick: n, signal: AbortSignal.timeout(rec ? 8000 : 20000) });
-      // a saved exact team is kept while the tracker still shows the same species; a different team makes it out of date
-      const kinds = (list) => list.map((e) => e.especie).sort((a, b) => a - b).join(',');
-      if (exact && (!entries || kinds(entries) === kinds(rec.entries))) return exact;
-      return entries ? { ok: true, nick: n, source: 'estimated', at: Date.now(), entries, stale: !!rec } : { ok: false, error: 'notfound' };
+      // each saved Pokémon stays exact while the tracker shows its species in the same slot (see profiles.mergeTeam): the team is
+      // exact only when every slot is, else it is the estimate with the exact Pokémon laid over it
+      const laid = entries && rec ? profiles.mergeTeam(rec.entries, entries) : null;
+      if (exact && (!entries || laid.matched === entries.length)) return laid ? { ...exact, entries: laid.time } : exact;
+      return entries ? { ok: true, nick: n, source: 'estimated', at: Date.now(), entries: laid ? laid.time : entries, stale: !!rec } : { ok: false, error: 'notfound' };
     } catch (err) {
       if (exact) return exact; // offline: the saved reading is still the best data there is
       return { ok: false, error: /HTTP 404/.test(err.message) ? 'notfound' : 'network' };
@@ -280,8 +284,8 @@ function createSimulator({
       if (!m) return { ok: false, error: 'notfound' };
       const side = (s) => {
         const rec = store.get(s.nick);
-        const kinds = (l) => l.map((e) => e.especie).sort((a, b) => a - b).join(',');
-        return rec && kinds(rec.entries) === kinds(s.entries) ? { nick: s.nick, source: 'exact', entries: rec.entries } : { nick: s.nick, source: 'estimated', entries: s.entries };
+        const laid = rec ? profiles.mergeTeam(rec.entries, s.entries) : null;
+        return laid && laid.matched === s.entries.length ? { nick: s.nick, source: 'exact', entries: laid.time } : { nick: s.nick, source: 'estimated', entries: laid ? laid.time : s.entries };
       };
       return { ok: true, em: m.em, venci: m.venci, duracaoMs: m.duracaoMs, mine: side(m.mine), opp: side(m.opp) };
     } catch (err) {
@@ -303,6 +307,19 @@ function createSimulator({
   const pageUrl = () => `${origin}${START_PAGE}?lang=${getLang()}`;
 
   const timer = setInterval(() => { ingest().catch(() => {}); }, 4000);
+  // Background reads of the saved teams the tracker shows out of date (profiles.runRefreshPass): every REFRESH_PASS_MS, only while an
+  // account is open, and one profile at a time through the reader's own rate limit (10 s apart, 2 minutes back-off).
+  let passing = false;
+  const refreshPass = async () => {
+    if (passing || !opponents.due || !readers().length) return;
+    passing = true;
+    try {
+      await profiles.runRefreshPass({ nicks: opponents.due(), readExact, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) });
+    } finally {
+      passing = false;
+    }
+  };
+  const passTimer = setInterval(() => { refreshPass().catch(() => {}); }, REFRESH_PASS_MS);
   timer.unref?.();
 
   async function show() {
@@ -340,7 +357,7 @@ function createSimulator({
     readExact,
     win: () => win,
     lookup,
-    close: () => { clearInterval(timer); offLang?.(); for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste', 'sim:cafe', 'sim:set-lang', 'sim:accounts']) ipcMain.removeHandler(ch); if (win && !win.isDestroyed()) win.close(); web.close(); },
+    close: () => { clearInterval(timer); clearInterval(passTimer); offLang?.(); for (const ch of ['sim:lookup', 'sim:read-exact', 'sim:status', 'sim:paste', 'sim:cafe', 'sim:set-lang', 'sim:accounts']) ipcMain.removeHandler(ch); if (win && !win.isDestroyed()) win.close(); web.close(); },
     mainWin,
     // registers the profile reader before the account loads the game, like the other game-page readers
     onSlotCreated(_id, view) {
