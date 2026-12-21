@@ -267,7 +267,7 @@ function createSimulator({
       // each saved Pokémon stays exact while the tracker shows its species in the same slot (see profiles.mergeTeam): the team is
       // exact only when every slot is, else it is the estimate with the exact Pokémon laid over it
       const laid = entries && rec ? profiles.mergeTeam(rec.entries, entries) : null;
-      if (exact && (!entries || laid.matched === entries.length)) return laid ? { ...exact, entries: laid.time } : exact;
+      if (exact && (!entries || laid.matched === entries.length)) return exact;
       return entries ? { ok: true, nick: n, source: 'estimated', at: Date.now(), entries: laid ? laid.time : entries, stale: !!rec } : { ok: false, error: 'notfound' };
     } catch (err) {
       if (exact) return exact; // offline: the saved reading is still the best data there is

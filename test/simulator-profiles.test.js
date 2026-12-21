@@ -65,7 +65,7 @@ app.whenReady().then(async () => {
     check(twins.time[0].uid === 2 && twins.time[1].uid === 1 && twins.exato === true, 'of two of one species, the shiny one takes the shiny slot and the other takes the other');
     store.put('higher', [{ ...e, especie: 6, nivel: 3000 }], 700);
     const higher = store.merge({ lidoEm: 'x', jogadores: [{ posicao: 6, nick: 'higher', pontos: 1, time: [est(6, 500)] }] }).jogadores[0];
-    check(higher.exato !== true && higher.desatualizado === true, 'a saved Pokémon above the tracker level is not taken for the same one');
+    check(higher.exato === true && higher.time[0].nivel === T.realLevelOf(500) && higher.time[0].uid === e.uid, 'a saved level above the tracker level is still the same Pokémon, and the level follows the tracker');
 
     // the refresh rules: out of date or older than a week, and not again within six hours
     check(store.refreshDue(merged).length === 0 && store.refreshDue(store.merge({ lidoEm: 'x', jogadores: [{ posicao: 4, nick: 'swapper', pontos: 1, time: swapped([3006, 6, 3003, 445, 3248]) }] })).length === 0, 'a team read a few minutes ago is not read again, even if out of date');

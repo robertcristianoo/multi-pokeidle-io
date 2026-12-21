@@ -77,14 +77,15 @@ function fromProfile(catalog, team) {
   return (Array.isArray(team) ? team : []).slice(0, 5).map((p) => fromGamePokemon(catalog, p)).filter(Boolean);
 }
 
-// The saved Pokémon for one tracker slot: the same species, not above the tracker's level (levels only grow, so a higher saved level
-// is another Pokémon), and among those the same shiny flag and then the nearest level. -1 when there is none.
+// The saved Pokémon for one tracker slot: the same species, and among several the same shiny flag and then the nearest level. The
+// level does not decide on its own: the profile and the tracker's latest match are read at different times, so either can be higher.
+// -1 when there is none.
 function pickSlot(pool, est) {
   const level = battleLevel(est.nivel);
   let best = -1;
   for (let i = 0; i < pool.length; i++) {
     const e = pool[i];
-    if (e.especie !== est.especie || battleLevel(e.nivel) > level) continue;
+    if (e.especie !== est.especie) continue;
     if (best < 0) { best = i; continue; }
     const b = pool[best];
     const shinyGap = (e.shiny !== est.shiny) - (b.shiny !== est.shiny);
