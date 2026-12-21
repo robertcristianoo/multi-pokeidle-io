@@ -1303,6 +1303,13 @@
       b.setAttribute('aria-pressed', String(b.dataset.lang === window.lang));
       b.addEventListener('click', () => { saveSession(); if (window.sim && window.sim.setLang) window.sim.setLang(b.dataset.lang); });
     }
+    // background reads of the saved teams: only inside the deck, where the game account is (the web page has none)
+    if (window.sim && window.sim.settings && window.sim.canReadExact !== false) {
+      const box = $('#auto-read');
+      $('#auto-read-row').hidden = false;
+      window.sim.settings().then((s) => { box.checked = !!s.autoRead; }).catch(() => {});
+      box.addEventListener('change', () => window.sim.setSetting('autoRead', box.checked));
+    }
     // the Cafézin window only exists inside the deck
     if (window.sim && window.sim.cafe) {
       $('#cafe-btn').hidden = false;
