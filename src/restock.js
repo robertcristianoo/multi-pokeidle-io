@@ -13,11 +13,14 @@ const { createRestockLog } = require('./restock-log');
 const TICK_MS = 1000;
 const MAX_ACCOUNTS = 4;
 const MAX_STOCK = 10000000;
+const EGG_IDS = [70091, 70092, 70093];
+const MAX_EGGS = 100;
 const MAX_ID = 99999; // maior id de item aceito na configuração (a Golden Potion é 70070)
 const DEFAULTS = {
   balls: { id: 4, below: 5000, keep: 30000 }, // 4 = Ultra Ball
   revives: { below: 100, keep: 500 },
   potions: { id: 70070, below: 2000, keep: 5000 }, // 70070 = Golden Potion; 204 = Ultimate Potion; id 0 = melhor custo-benefício
+  eggs: { id: 70091, keep: 1 }, // 70091 = Mystery Egg P2 (70092 = P3, 70093 = P4)
   goldFloor: 1000000, // nunca compra a ponto de o ouro ficar abaixo disto
 };
 
@@ -37,6 +40,12 @@ function sanitize(raw) {
     balls: { ...estoque(c.balls, DEFAULTS.balls), id: int(c.balls?.id, 1, MAX_ID, DEFAULTS.balls.id) },
     revives: estoque(c.revives, DEFAULTS.revives),
     potions: { ...estoque(c.potions, DEFAULTS.potions), id: int(c.potions?.id, 0, MAX_ID, DEFAULTS.potions.id) },
+    // Eggs cost millions each: off unless the player turned it on, whatever the file says otherwise
+    eggs: {
+      on: c.eggs?.on === true,
+      id: EGG_IDS.includes(Number(c.eggs?.id)) ? Number(c.eggs.id) : DEFAULTS.eggs.id,
+      keep: int(c.eggs?.keep, 1, MAX_EGGS, DEFAULTS.eggs.keep),
+    },
     goldFloor: int(c.goldFloor, 0, 1e12, DEFAULTS.goldFloor),
   };
 }

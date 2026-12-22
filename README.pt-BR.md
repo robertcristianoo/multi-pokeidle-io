@@ -200,9 +200,15 @@ Quando o estoque de um item cai abaixo de **Repor abaixo de**, o app compra no M
 - **Poções:** contadas juntas. O padrão é a Golden Potion (2.500 de ouro, cura 50% do HP máximo), mas dá para escolher outra poção ou a de **melhor custo-benefício** (menor ouro por HP efetivamente curado no pokémon ativo).
 - **Ouro mínimo:** nunca compra a ponto de o ouro ficar abaixo desse valor. Se o ouro não alcança o item prioritário, a ordem é poções, depois revives, depois bolas: os de menor prioridade só são comprados quando o item prioritário está em dia.
 
+- **Mystery Eggs:** você escolhe o ovo (P2, P3 ou P4) e quantos manter na bolsa (até 100); o app compra sempre que houver menos que isso. É uma opção à parte, **desligada por padrão** mesmo com a reposição ligada, porque cada ovo custa de 20 a 250 milhões de ouro. Os ovos são os últimos na ordem de prioridade, e uma compra de ovo que falhe é repetida só 10 min depois, sem pausar o resto.
+
 Limites de segurança fixos: no máximo 9.999 unidades por pedido; uma compra a cada 4 s por conta; se o jogo recusar um pedido, o app espera 30 s; depois de 3 falhas seguidas, pausa por 2 min. O pedido é o mesmo do botão **Comprar** do jogo.
 
 > **Atenção:** a reposição **gasta ouro real do jogo**. Confira as regras antes de ligar, e use por sua conta e risco. Consulte os [termos do PokeIdle](https://pokeidle.io/terms) antes de usar automações: o uso é por sua conta e risco. Quem publica este projeto não se responsabiliza por perdas de ouro ou por penalidades aplicadas pelo jogo.
+
+## Auto-chocadeira (🥚)
+
+**Ligada por padrão** em todas as contas. Sempre que houver um Mystery Egg na bolsa e uma chocadeira livre, o app coloca o ovo para chocar, com o mesmo pedido do botão do jogo: P4 primeiro, depois P3 e P2. Ela não compra nada (nem ovos, nem chocadeiras, nem lâmpadas) e não usa o Shiny Egg. O botão **🥚** da barra de cada conta liga e desliga; a escolha fica em `incubator.json`, na pasta de dados do app.
 
 ## Vigia de captura
 
