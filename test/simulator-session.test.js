@@ -78,7 +78,8 @@ app.whenReady().then(async () => {
     // 3. nothing can win: the Best position tab says so instead of repeating the current formation
     await win.webContents.loadURL(url.replace(/lang=[^&]+/, 'lang=pt-BR'));
     check(await waitFor(() => run('window.lang === "pt-BR" && !!document.getElementById("pos-hopeless")'), 8000), 'back in Portuguese');
-    await run(`(() => { const s = document.getElementById('opp-search'); s.click(); s.value = 'titan'; s.dispatchEvent(new Event('input')); })()`);
+    // the players come from the main process after the reload: type again until the list has the match
+    await waitFor(() => run(`(() => { const s = document.getElementById('opp-search'); s.click(); s.value = 'titan'; s.dispatchEvent(new Event('input')); return !!document.querySelector('#opp-list li'); })()`), 8000);
     await run(`document.querySelector('#opp-list li').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
     check((await run('document.getElementById("opp-name").textContent')).startsWith('Titan'), 'the very strong opponent is chosen');
     await run('document.getElementById("best").click()');

@@ -57,6 +57,12 @@
     </div>
     <p class="msg" id="mine-msg" role="status"></p>
     <div class="team" id="mine-team"></div>
+    <div class="row">
+      <button type="button" id="custom-add" data-i18n="sim.custom.add">Add from sheet</button>
+      <button type="button" id="team-undo" hidden data-i18n="sim.custom.undo">Undo team change</button>
+      <button type="button" id="team-copy" data-i18n="sim.code.copy">Copy team code</button>
+      <button type="button" id="team-paste" data-i18n="sim.code.paste">Paste team code</button>
+    </div>
   </section>
 
   <div class="center">
@@ -79,6 +85,7 @@
             </div>
           </div>
           <p class="msg" id="sim-msg" role="status" data-i18n="sim.ui.needTeams"></p>
+          <p class="msg" id="custom-note" role="status" hidden data-i18n="sim.custom.note"></p>
         </div>
         <div class="heror">
           <div class="preclabel"><span class="label" data-i18n="sim.ui.precision">Precision</span><span class="hint" id="prec-note" data-i18n="sim.ui.p.hint"></span></div>
@@ -213,7 +220,57 @@
   <p class="hint" data-i18n="sim.paste.note"></p>
 </dialog>
 
-<footer class="foot"><img class="brandlogo" src="brand.png" alt="" width="18" height="18"><b data-i18n="sim.ui.brand">PokeIdle Multi</b><span data-i18n="sim.ui.brandNote"></span></footer>
+<dialog id="custom" aria-labelledby="custom-title">
+  <div class="dlghead"><h2 id="custom-title" data-i18n="sim.custom.title">Add a Pokémon from its sheet</h2><button type="button" class="dlgx" id="custom-close" data-i18n="sim.custom.close">Close</button></div>
+  <p class="hint" data-i18n="sim.custom.hint"></p>
+  <textarea id="custom-text" rows="6" maxlength="20000" spellcheck="false" data-i18n-placeholder="sim.custom.ph"></textarea>
+  <div class="row"><button type="button" class="primary" id="custom-read" data-i18n="sim.custom.read">Read sheet</button></div>
+  <p class="msg" id="custom-msg" role="status"></p>
+  <div id="custom-preview" hidden>
+    <h3 data-i18n="sim.custom.understood">What was understood</h3>
+    <div class="customprev">
+      <div id="custom-sprite"></div>
+      <dl id="custom-fields"></dl>
+    </div>
+    <p class="msg" id="custom-warn" role="status"></p>
+    <div class="row" id="custom-species-row" hidden>
+      <label class="label" for="custom-species" data-i18n="sim.custom.speciesPick">The species name is not in the list. Pick the species:</label>
+      <select id="custom-species"></select>
+    </div>
+    <div class="row">
+      <label class="label" for="custom-passive" data-i18n="sim.custom.passive">Passive</label>
+      <select id="custom-passive"></select>
+    </div>
+    <div class="row" id="custom-z-row" hidden>
+      <label class="label"><input type="checkbox" id="custom-zinicial"> <span data-i18n="sim.custom.zinicial">Starter TM: Z-Move with half power</span></label>
+    </div>
+  </div>
+  <div class="row custombtns">
+    <button type="button" class="primary" id="custom-fill" hidden data-i18n="sim.custom.fill">Add to team</button>
+    <button type="button" class="primary" id="custom-replace" hidden></button>
+    <button type="button" id="custom-cancel" data-i18n="sim.custom.cancel">Cancel</button>
+  </div>
+</dialog>
+
+<dialog id="code" aria-labelledby="code-title">
+  <div class="dlghead"><h2 id="code-title" data-i18n="sim.code.title">Team code</h2><button type="button" class="dlgx" id="code-close" data-i18n="sim.custom.close">Close</button></div>
+  <p class="hint" data-i18n="sim.code.hint"></p>
+  <textarea id="code-text" rows="4" maxlength="4000" spellcheck="false" data-i18n-placeholder="sim.code.ph"></textarea>
+  <div class="row"><button type="button" class="primary" id="code-read" data-i18n="sim.code.read">Read code</button></div>
+  <p class="msg" id="code-msg" role="status"></p>
+  <div id="code-preview" hidden>
+    <h3 data-i18n="sim.code.understood">What the code holds</h3>
+    <ol id="code-list"></ol>
+    <p class="msg" id="code-note" role="status"></p>
+    <p class="hint" data-i18n="sim.code.replaceWarn"></p>
+  </div>
+  <div class="row custombtns">
+    <button type="button" class="primary" id="code-import" hidden data-i18n="sim.code.import">Replace my team with this</button>
+    <button type="button" id="code-cancel" data-i18n="sim.custom.cancel">Cancel</button>
+  </div>
+</dialog>
+
+<footer class="foot"><img class="brandlogo" src="brand.png" alt="" width="18" height="18"><b data-i18n="sim.ui.brand">PokeIdle Multi</b><span data-i18n="sim.ui.brandNote"></span><span class="foot-credit" data-i18n-html="sim.ui.credit"></span></footer>
 
 <script src="/shared/i18n/core.js"></script>
 <script src="/shared/i18n/areas/simulator.js"></script>
@@ -228,6 +285,9 @@
 <script src="passives.js"></script>
 <script src="units.js"></script>
 <script src="tutorial.js"></script>
+<script src="custom.js"></script>
+<script src="team-code.js"></script>
+<script src="parallel.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -43,12 +43,14 @@
     return {
       nome: e.n, especie: e.id, casa, alcance: root.PokeIdleTabuleiro.alcance(e.b), nivel: level, nivelReal: pk.nivel,
       stats: statsOf(pk, level), ivSpeed: pk.ivs[5], baseSpeed: e.b[5], tipos: e.t, golpes: e.m || [], zmove: pk.zmove || null,
-      fisico: pk.fisico === true, zInicial: false, passiva: PASSIVE.get(e.id) || null, bst: isOrHasMega(e) ? 999 : e.b.reduce((s, v) => s + v, 0),
+      fisico: pk.fisico === true, zInicial: pk.zInicial === true, passiva: passiveIdOf(pk), bst: isOrHasMega(e) ? 999 : e.b.reduce((s, v) => s + v, 0),
     };
   }
 
   // the passive id of a species (only species with base stats up to 500 have one), or null
   const passiveOf = (especie) => PASSIVE.get(currentId(especie)) || null;
+  // a custom entry carries its own passive (null when none); the others take the passive of their species
+  const passiveIdOf = (pk) => (pk.source === 'custom' ? pk.passiva || null : passiveOf(pk.especie));
 
-  root.SimUnits = { KEYS, SPECIES, battleLevel, statsOf, toUnit, passiveOf, baseStats: (pk) => SPECIES.get(currentId(pk.especie)).b };
+  root.SimUnits = { KEYS, SPECIES, battleLevel, statsOf, toUnit, passiveOf, passiveIdOf, currentId, baseStats: (pk) => SPECIES.get(currentId(pk.especie)).b };
 })(window);

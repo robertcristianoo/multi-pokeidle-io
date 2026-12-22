@@ -16,7 +16,7 @@
   const compact = new Intl.NumberFormat(window.lang || 'en', { notation: 'compact', maximumFractionDigits: 1 });
 
   // team: { nick, source: 'exact' | 'estimated', entries: [...], casas: [...], posicao?, pontos?, stale? }
-  const S = { mine: null, opp: null, players: [], sel: null, n: 500, worker: null, runId: 0, running: false, mineSeq: 0, search: null, undo: null, positions: null, mode: 'one', range: { de: 1, ate: 100 }, rangeCache: null, pool: null, lastRun: null, step: 0, restoring: false, meKey: null };
+  const S = { mine: null, opp: null, players: [], sel: null, n: 500, worker: null, runId: 0, running: false, mineSeq: 0, search: null, undo: null, positions: null, mode: 'one', range: { de: 1, ate: 100 }, rangeCache: null, pool: null, lastRun: null, step: 0, restoring: false, meKey: null, customUndo: null };
 
   const spriteOf = (id, shiny) => {
     const pair = window.PI_SPRITES && window.PI_SPRITES[id];
@@ -33,6 +33,16 @@
     return img;
   }
   const nameOf = (entry) => U.SPECIES.get(entry.especie)?.n || String(entry.especie);
+  // the name as the game writes it on its cards: a sparkle and "Shiny" for a shiny, and the total refine as "+N"
+  function fullName(entry) {
+    const refine = (entry.refino || []).reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
+    return (entry.shiny ? '✨ ' + t('sim.ui.shiny') + ' ' : '') + nameOf(entry) + (refine > 0 ? ' +' + refine : '');
+  }
+  // attack range in squares, from the base stats: 1 is melee, 2 to 4 is ranged
+  function rangeOf(entry) {
+    const sp = U.SPECIES.get(entry.especie);
+    return sp && window.PokeIdleTabuleiro ? window.PokeIdleTabuleiro.alcance(sp.b) : 0;
+  }
 
   // ---------- teams ----------
   function autoPlace(team) {
@@ -46,41 +56,87 @@
   const sideTeam = (side) => (side === 0 ? S.mine : S.mode === 'one' ? S.opp : null);
 
   function tag(source) {
-    const exact = source === 'exact';
-    const n = el('span', 'tag ' + (exact ? 'ok' : 'warn'), t(exact ? 'sim.ui.exact' : 'sim.ui.estimated'));
-    n.title = t(exact ? 'sim.ui.exactTip' : 'sim.ui.estimatedTip');
+    const kind = { exact: ['ok', 'sim.ui.exact', 'sim.ui.exactTip'], modified: ['mod', 'sim.ui.modified', 'sim.ui.modifiedTip'] }[source]
+      || ['warn', 'sim.ui.estimated', 'sim.ui.estimatedTip'];
+    const n = el('span', 'tag ' + kind[0], t(kind[1]));
+    n.title = t(kind[2]);
     return n;
   }
 
   function renderMine() {
     const box = $('#mine-team');
     box.replaceChildren();
+    $('#custom-note').hidden = !hasCustom(S.mine);
+    $('#team-undo').hidden = !(S.customUndo && S.mine && S.customUndo.from === S.mine);
     if (!S.mine) {
       box.append(el('p', 'empty', t('sim.ui.empty')));
-      for (let i = 0; i < 5; i++) { const s = el('div', 'pk slot'); s.setAttribute('aria-hidden', 'true'); box.append(s); }
+      for (let i = 0; i < 5; i++) box.append(emptySlot());
       markMe();
       return;
     }
+    $('#mine-read').hidden = S.mine.source === 'exact' || hasCustom(S.mine);
     const head = el('div', 'teamhead');
-    head.append(el('b', '', S.mine.nick), tag(S.mine.source));
+    head.append(el('b', '', S.mine.nick), tag(badgeOf(S.mine)));
     box.append(head);
-    S.mine.entries.forEach((e) => box.append(pkCard(e)));
+    S.mine.entries.forEach((e, i) => box.append(mineCard(e, i)));
+    for (let i = S.mine.entries.length; i < TEAM_MAX; i++) box.append(emptySlot());
     markMe();
+  }
+  // a free place of your team: a click adds a Pokémon from a sheet
+  function emptySlot() {
+    const s = el('div', 'pk slot');
+    s.setAttribute('aria-hidden', 'true');
+    s.addEventListener('click', () => openCustom(null));
+    return s;
+  }
+  // a Pokémon of your team with its actions: replace it, remove it and, for a custom one, pick its passive
+  function mineCard(e, idx) {
+    const card = pkCard(e);
+    const acts = el('div', 'pkacts');
+    if (e.source === 'custom') {
+      const sel = el('select');
+      sel.setAttribute('aria-label', t('sim.custom.passive'));
+      sel.append(new Option(t('sim.custom.passive.none'), ''));
+      for (const p of window.SimPassives.list) sel.append(new Option(p.name, p.id));
+      sel.value = e.passiva || '';
+      sel.addEventListener('change', () => setPassive(idx, sel.value));
+      acts.append(sel);
+    }
+    const rep = el('button', '', t('sim.custom.replaceBtn'));
+    rep.type = 'button';
+    rep.addEventListener('click', () => openCustom(idx));
+    const rem = el('button', '', t('sim.custom.remove'));
+    rem.type = 'button';
+    rem.addEventListener('click', () => removeAt(idx));
+    acts.append(rep, rem);
+    card.querySelector('.pkinfo').append(acts);
+    return card;
   }
   function pkCard(e) {
     const card = el('div', 'pk');
+    if (e.source === 'custom') card.classList.add('custom');
     card.append(sprite(e, 'pkimg'));
     const info = el('div', 'pkinfo');
-    info.append(el('div', 'pkname', nameOf(e)));
+    info.append(el('div', 'pkname', fullName(e)));
     const types = el('div', 'pktypes');
     for (const id of U.SPECIES.get(e.especie)?.t || []) types.append(typeChip(id));
     if (types.children.length) info.append(types);
     const meta = el('div', 'pkmeta');
     meta.append(el('span', '', `P${e.potencia}`), el('span', '', `Q ${e.qualidade.toFixed(3)}`));
-    if (e.shiny) meta.append(el('span', 'shiny', '✦'));
+    const range = rangeOf(e);
+    if (range) {
+      const chip = el('span', 'rng', range === 1 ? t('sim.ui.melee') : t('sim.ui.ranged', { n: range }));
+      chip.title = range === 1 ? t('sim.ui.melee.tip') : t('sim.ui.ranged.tip', { n: range });
+      meta.append(chip);
+    }
+    if (e.source === 'custom') {
+      const ct = el('span', 'tag custom' + (e.check === 'mismatch' ? ' mismatch' : ''), t('sim.custom.tag'));
+      ct.title = t('sim.custom.tag.tip');
+      meta.append(ct);
+    }
     info.append(meta);
-    const chip = passiveChip(e);
-    if (chip) info.append(chip);
+    const passive = passiveChip(e);
+    if (passive) info.append(passive);
     card.append(info);
     const lvl = el('div', 'pklvl', nf.format(e.nivel));
     lvl.title = t('sim.ui.level', { n: nf.format(e.nivel) });
@@ -90,7 +146,7 @@
 
   // the passive of a species as a small chip in the color of its type; the tooltip says what it does
   function passiveOfEntry(e) {
-    const id = U.passiveOf(e.especie);
+    const id = U.passiveIdOf(e);
     return id ? window.SimPassives.get(id) : null;
   }
   function passiveText(p) {
@@ -103,6 +159,226 @@
     c.style.background = TYPE_COLOR[p.type] || '#666';
     c.title = passiveText(p);
     return c;
+  }
+
+  // ---------- custom Pokémon: a sheet copied from the game, put into your team (custom.js reads and checks it) ----------
+  const TEAM_MAX = 5;
+  const STAT_NAMES = ['HP', 'ATK', 'DEF', 'SP.ATK', 'SP.DEF', 'SPD'];
+  const speciesList = () => [...U.SPECIES.values()];
+  const passiveIds = () => window.SimPassives.list.map((p) => p.id);
+  let customFor = null; // the slot a read sheet replaces, or null for a new Pokémon in the first free place
+  let customParsed = null; // the last sheet that was read without errors
+
+  const hasCustom = (team) => !!team && team.entries.some((e) => e.source === 'custom');
+  const badgeOf = (team) => (hasCustom(team) ? 'modified' : team.source);
+  // a stored team keeps only the custom entries that still pass the checks (the session storage can be edited by hand)
+  function cleanTeam(team) {
+    const ok = (i) => team.entries[i].source !== 'custom' || window.SimCustom.validEntry(team.entries[i], speciesList(), passiveIds());
+    const keep = team.entries.map((_, i) => i).filter(ok);
+    return { ...team, entries: keep.map((i) => team.entries[i]), casas: keep.map((i) => team.casas[i]) };
+  }
+  // every change makes a new team object: the best-position cache and the undo are keyed by that object
+  function setMine(next) {
+    S.customUndo = { from: next, team: S.mine };
+    S.mine = next;
+    S.sel = null;
+    resetResult();
+    renderMine();
+    renderBoard();
+  }
+  function firstFreeCasa(casas) {
+    for (let c = 0; c < 30; c++) if (!casas.includes(c)) return c;
+    return 0;
+  }
+  function putCustom(entry, idx) {
+    const team = S.mine;
+    if (!team) return false;
+    const replace = idx !== null && idx < team.entries.length;
+    if (!replace && team.entries.length >= TEAM_MAX) { $('#mine-msg').textContent = t('sim.custom.err.full'); return false; }
+    const entries = team.entries.slice();
+    const casas = team.casas.slice();
+    if (replace) entries[idx] = entry;
+    else { entries.push(entry); casas.push(firstFreeCasa(casas)); }
+    setMine({ ...team, entries, casas });
+    $('#mine-msg').textContent = t(replace ? 'sim.custom.replaced' : 'sim.custom.added', { n: (replace ? idx : entries.length - 1) + 1 });
+    return true;
+  }
+  function removeAt(idx) {
+    const team = S.mine;
+    if (!team || idx >= team.entries.length) return;
+    setMine({ ...team, entries: team.entries.filter((_, i) => i !== idx), casas: team.casas.filter((_, i) => i !== idx) });
+    $('#mine-msg').textContent = t('sim.custom.removed');
+  }
+  function setPassive(idx, id) {
+    const team = S.mine;
+    if (!team || !team.entries[idx] || team.entries[idx].source !== 'custom') return;
+    const entries = team.entries.slice();
+    entries[idx] = { ...entries[idx], passiva: id || null };
+    setMine({ ...team, entries });
+  }
+  function undoCustom() {
+    const u = S.customUndo;
+    if (!u || S.mine !== u.from) return;
+    S.mine = u.team;
+    S.customUndo = null;
+    S.sel = null;
+    resetResult();
+    renderMine();
+    renderBoard();
+    $('#mine-msg').textContent = t('sim.custom.undone');
+  }
+
+  // the dialog "Add from sheet"
+  function errorText(err) {
+    const params = { ...(err.params || {}) };
+    if (params.field) params.field = t('sim.custom.field.' + params.field);
+    return t(err.key, params);
+  }
+  function setConfirm(on) {
+    $('#custom-fill').hidden = !(on && customFor === null);
+    $('#custom-replace').hidden = !(on && customFor !== null);
+  }
+  function customReset() {
+    customParsed = null;
+    $('#custom-preview').hidden = true;
+    $('#custom-species-row').hidden = true;
+    $('#custom-species').value = '';
+    $('#custom-msg').textContent = '';
+    $('#custom-warn').textContent = '';
+    setConfirm(false);
+  }
+  function openCustom(idx) {
+    if (!S.mine) { $('#mine-msg').textContent = t('sim.custom.needTeam'); return; }
+    if (idx === null && S.mine.entries.length >= TEAM_MAX) { $('#mine-msg').textContent = t('sim.custom.err.full'); return; }
+    customFor = idx;
+    $('#custom-text').value = '';
+    customReset();
+    if (idx !== null) $('#custom-replace').textContent = t('sim.custom.replace', { n: idx + 1 });
+    openDialog('#custom');
+    $('#custom-text').focus();
+  }
+  function closeCustom() { $('#custom').close(); }
+  function fillSpeciesPick(species) {
+    const sel = $('#custom-species');
+    if (sel.options.length > 1) return;
+    sel.replaceChildren(new Option('—', ''));
+    for (const e of species.slice().sort((a, b) => a.n.localeCompare(b.n))) sel.append(new Option(e.n, String(e.id)));
+  }
+  function readCustom() {
+    const species = speciesList();
+    const pick = $('#custom-species-row').hidden ? '' : $('#custom-species').value;
+    const r = window.SimCustom.parseFicha($('#custom-text').value, { species, speciesId: pick || undefined, statsOf: (e, level) => U.statsOf(e, level), passiveOf: (sp) => U.passiveOf(sp) });
+    customParsed = null;
+    setConfirm(false);
+    $('#custom-preview').hidden = true;
+    $('#custom-warn').textContent = '';
+    if (!r.ok) {
+      $('#custom-species-row').hidden = r.code !== 'species';
+      if (r.code === 'species') fillSpeciesPick(species);
+      $('#custom-msg').textContent = errorText(r.error);
+      return;
+    }
+    customParsed = r;
+    $('#custom-species-row').hidden = true;
+    $('#custom-msg').textContent = '';
+    showPreview(r);
+    setConfirm(true);
+  }
+  function showPreview(r) {
+    const e = r.entry;
+    $('#custom-sprite').replaceChildren(sprite(e, 'pkimg'));
+    const dl = $('#custom-fields');
+    dl.replaceChildren();
+    const row = (label, value) => dl.append(el('dt', '', label), el('dd', '', value));
+    row(t('sim.custom.field.species'), nameOf(e));
+    row(t('sim.custom.field.level'), nf.format(e.nivel));
+    row(t('sim.custom.field.power'), `P${e.potencia}`);
+    row(t('sim.custom.field.quality'), e.qualidade.toFixed(3));
+    row(t('sim.custom.field.shiny'), t(e.shiny ? 'sim.custom.yes' : 'sim.custom.no'));
+    row(t('sim.custom.field.ivs'), e.ivs.map((v, i) => `${STAT_NAMES[i]} ${v}`).join(' · '));
+    row(t('sim.custom.field.refine'), e.refino.map((v, i) => `${STAT_NAMES[i]} ${v}`).join(' · '));
+    row(t('sim.custom.field.zmove'), e.zmove ? `${typeName(e.zmove)} · ${t(e.fisico ? 'sim.custom.physical' : 'sim.custom.special')}` : t('sim.custom.noZ'));
+    const notes = [];
+    if (e.check === 'mismatch') {
+      const stats = r.diffs.map((d) => `${STAT_NAMES[U.KEYS.indexOf(d.stat)]} ${nf.format(d.printed)} / ${nf.format(d.computed)}`).join(', ');
+      notes.push(t('sim.custom.check.bad', { stats }));
+    } else notes.push(t('sim.custom.check.ok'));
+    for (const w of r.warnings) notes.push(t(w === 'zmove-type' ? 'sim.custom.warn.zmove' : 'sim.custom.warn.base'));
+    const warn = $('#custom-warn');
+    warn.textContent = notes.join(' ');
+    warn.className = e.check === 'mismatch' || r.warnings.length ? 'msg' : 'msg dim';
+    const sel = $('#custom-passive');
+    sel.replaceChildren(new Option(t('sim.custom.passive.none'), ''));
+    for (const p of window.SimPassives.list) sel.append(new Option(p.name, p.id));
+    sel.value = e.passiva || '';
+    $('#custom-zinicial').checked = e.zInicial === true;
+    $('#custom-z-row').hidden = !e.zmove;
+    $('#custom-preview').hidden = false;
+  }
+  function confirmCustom() {
+    if (!customParsed) return;
+    const passiva = $('#custom-passive').value || null;
+    const zInicial = customParsed.entry.zmove !== null && $('#custom-zinicial').checked;
+    if (putCustom({ ...customParsed.entry, passiva, zInicial }, customFor)) closeCustom();
+  }
+
+  // ---------- team code ----------
+  let codeParsed = null; // the last team code that was read without errors
+  const codeOpts = () => ({ species: speciesList(), passives: passiveIds(), statsOf: (e, level) => U.statsOf(e, level), passiveOf: (sp) => U.passiveOf(sp) });
+  // what a team code keeps of an entry: its numbers and its passive, never the nickname
+  function exportEntry(e) {
+    return { especie: U.currentId(e.especie), nivel: e.nivel, potencia: e.potencia, qualidade: e.qualidade, ivs: e.ivs, refino: e.refino,
+      zmove: e.zmove, fisico: e.fisico, shiny: e.shiny, zInicial: e.zInicial === true, passiva: U.passiveIdOf(e) };
+  }
+  function copyTeamCode() {
+    if (!S.mine || !S.mine.entries.length) { $('#mine-msg').textContent = t('sim.code.none'); return; }
+    const code = window.SimTeamCode.encodeTeam(S.mine.entries.map(exportEntry), S.mine.casas);
+    const failed = () => { $('#code-text').value = code; codeReset(); $('#code-msg').textContent = t('sim.code.copyFailed'); openDialog('#code'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(() => { $('#mine-msg').textContent = t('sim.code.copied'); }, failed);
+    else failed();
+  }
+  function openCode() {
+    if (!S.mine) { $('#mine-msg').textContent = t('sim.custom.needTeam'); return; }
+    $('#code-text').value = '';
+    codeReset();
+    openDialog('#code');
+    $('#code-text').focus();
+  }
+  function closeCode() { $('#code').close(); }
+  function codeReset() {
+    codeParsed = null;
+    $('#code-preview').hidden = true;
+    $('#code-list').replaceChildren();
+    $('#code-msg').textContent = '';
+    $('#code-note').textContent = '';
+    $('#code-import').hidden = true;
+  }
+  function readTeamCode() {
+    const text = $('#code-text').value.trim();
+    const ours = text.startsWith(window.SimTeamCode.PREFIX + '.');
+    const r = ours ? window.SimTeamCode.decodeTeam(text, codeOpts()) : window.SimTeamCode.readBriao(text, codeOpts());
+    codeReset();
+    if (!r.ok) { $('#code-msg').textContent = errorText(r.error); return; }
+    codeParsed = { ...r };
+    const list = $('#code-list');
+    for (const e of r.entries) {
+      const zText = e.zmove ? typeName(e.zmove) + (e.zInicial ? ' · ' + t('sim.custom.field.starter') : '') : t('sim.custom.noZ');
+      const passText = e.passiva ? (window.SimPassives.list.find((p) => p.id === e.passiva) || { name: e.passiva }).name : t('sim.custom.passive.none');
+      list.append(el('li', '', `${nameOf(e)} · ${nf.format(e.nivel)} · P${e.potencia} · ${e.qualidade.toFixed(3)} · ${zText} · ${passText}`));
+    }
+    $('#code-note').textContent = t(ours ? 'sim.code.noteOwn' : 'sim.code.noteBriao') + (r.skipped ? ' ' + t('sim.code.skipped', { n: r.skipped }) : '');
+    $('#code-preview').hidden = false;
+    $('#code-import').hidden = false;
+  }
+  // The code replaces the whole team: undo brings the previous team back. Places that the code leaves out are filled in order.
+  function importTeamCode() {
+    if (!codeParsed || !S.mine) return;
+    const used = new Set(codeParsed.casas.filter((c) => c !== null));
+    let next = 0;
+    const casas = codeParsed.casas.map((c) => { if (c !== null) return c; while (used.has(next)) next++; used.add(next); return next; });
+    setMine({ ...S.mine, entries: codeParsed.entries, casas });
+    $('#mine-msg').textContent = t('sim.code.imported', { n: codeParsed.entries.length });
+    closeCode();
   }
 
   // ---------- opponent ----------
@@ -264,7 +540,7 @@
     $('#cnt-opp').textContent = S.mode === 'one' && S.opp ? S.opp.entries.length : 0;
     const selTeam = S.sel ? sideTeam(S.sel.side) : null;
     const selEntry = selTeam && selTeam.entries[S.sel.idx];
-    $('#sel-name').textContent = selEntry ? nameOf(selEntry) : t('sim.ui.sel.none');
+    $('#sel-name').textContent = selEntry ? fullName(selEntry) : t('sim.ui.sel.none');
     const board = $('#board');
     board.replaceChildren();
     const [c0, c1] = T.colunas;
@@ -282,7 +558,7 @@
         if (idx >= 0) {
           btn.append(sprite(team.entries[idx], 'cellimg'));
           const pas = passiveOfEntry(team.entries[idx]);
-          btn.title = pas ? `${nameOf(team.entries[idx])} · ${pas.name}` : nameOf(team.entries[idx]);
+          btn.title = pas ? `${fullName(team.entries[idx])} · ${pas.name}` : fullName(team.entries[idx]);
           if (S.sel && S.sel.side === side && S.sel.idx === idx) btn.classList.add('sel');
         }
         btn.onclick = () => onCell(side, casa, idx);
@@ -433,7 +709,7 @@
     for (const b of $('#precision').children) {
       const n = Number(b.dataset.n);
       const fights = range ? (RANGE_FIGHTS[n] || 100) * Math.max(teams, 1) : n;
-      b.querySelector('.pn').textContent = range ? t('sim.ui.p.perTeam', { n: RANGE_FIGHTS[n] || 100 }) : t('sim.ui.p.fights', { n: nf.format(n) });
+      b.querySelector('.pn').textContent = range ? t('sim.ui.p.perTeam', { n: RANGE_FIGHTS[n] || 100 }) : t(n <= window.SimParallel.EARLY_MAX_N ? 'sim.ui.p.fightsUpTo' : 'sim.ui.p.fights', { n: nf.format(n) });
       b.querySelector('.pm').textContent = range ? (teams ? t('sim.ui.p.total', { n: nf.format(fights) }) : '') : t('sim.ui.p.margin', { m: (Math.round(MARGIN(n) * 10) / 10).toFixed(1) });
       b.querySelector('.pt').textContent = perFight ? t('sim.ui.p.time', { s: Math.max(1, Math.round(perFight * fights)) }) : '';
     }
@@ -518,23 +794,36 @@
     $('#progress').hidden = false;
     $('#progress i').style.width = '0%';
     $('#sim-msg').textContent = '';
-    const worker = new Worker('../js/luta-worker.js');
-    S.worker = worker;
-    worker.onerror = () => { stop(); $('#sim-msg').textContent = t('sim.ui.simError'); };
-    worker.onmessage = (ev) => {
-      const m = ev.data || {};
-      if (m.id !== id) return;
-      if (m.t === 'progresso') $('#progress i').style.width = `${Math.round((100 * m.feitas) / m.total)}%`;
-      else if (m.t === 'fim') { stop(); saveSpeed('one', startedAt, m.resultados[0].lutas); showResult(m.resultados[0], mine, opp); }
-    };
-    worker.postMessage({ t: 'simular', id, n: S.n, confrontos: [{ rotulo: 'duel', a, b }] });
+    // the fights of this matchup are shared by several workers, in rounds that stop early once the margin of the precision is reached
+    const pool = [];
+    S.pool = pool;
+    const fail = () => { if (S.pool === pool) { stop(); $('#sim-msg').textContent = t('sim.ui.simError'); } };
+    window.SimParallel.run({
+      plan: window.SimParallel.plan(S.n),
+      cores: (navigator.hardwareConcurrency || 2) - 1,
+      pool,
+      sid: id,
+      a,
+      b,
+      spawn: () => {
+        const worker = new Worker('../js/luta-worker.js');
+        worker.onerror = fail;
+        return worker;
+      },
+      onProgress: (f) => { if (S.pool === pool) $('#progress i').style.width = `${Math.round(f * 100)}%`; },
+    }).then((out) => {
+      if (S.pool !== pool) return;
+      stop();
+      saveSpeed('one', startedAt, out.result.lutas);
+      showResult(out.result, mine, opp);
+    }).catch(fail);
   }
 
   function showResult(r, mine, opp) {
     const p = r.vitoriasA / r.lutas;
     S.lastWin = { mine, opp, p, casas: mine.casas.join() };
     const pct = Math.round(p * 1000) / 10;
-    const margin = 196 * Math.sqrt((p * (1 - p)) / r.lutas);
+    const margin = window.SimParallel.wilson(r.vitoriasA, r.lutas).half;
     setOut(false);
     S.lastRun = { kind: 'one', r };
     $('#win-pct').textContent = pct.toFixed(1);
@@ -552,7 +841,7 @@
       const row = el('div', 'stat');
       row.append(sprite(e, 'pkimg small'));
       const info = el('div', 'statinfo');
-      info.append(el('b', '', nameOf(e)));
+      info.append(el('b', '', fullName(e)));
       const nums = el('div', 'nums');
       nums.append(el('span', '', `${t('sim.ui.dmg')} ${compact.format(st.dano)}`), el('span', '', `${t('sim.ui.kos')} ${st.abates.toFixed(1)}`), el('span', '', `${t('sim.ui.fall')} ${Math.round(st.caiu * 100)}%`));
       info.append(nums);
@@ -692,7 +981,7 @@
       const row = el('div', 'stat');
       row.append(sprite(e, 'pkimg small'));
       const info = el('div', 'statinfo');
-      info.append(el('b', '', nameOf(e)));
+      info.append(el('b', '', fullName(e)));
       const nums = el('div', 'nums');
       nums.append(el('span', '', `${t('sim.ui.dmg')} ${compact.format(avg((s) => s.dano))}`), el('span', '', `${t('sim.ui.kos')} ${avg((s) => s.abates).toFixed(1)}`), el('span', '', `${t('sim.ui.fall')} ${Math.round(avg((s) => s.caiu) * 100)}%`));
       info.append(nums);
@@ -945,7 +1234,7 @@
         if (k < 0) { g.append(el('span', 'mt gone')); continue; }
         const c = el('span', 'mt' + (f === 0 ? ' front' : ''));
         const e = byCell.get(k);
-        if (e) { c.classList.add('has'); c.append(sprite(e, 'mtimg')); c.title = nameOf(e); }
+        if (e) { c.classList.add('has'); c.append(sprite(e, 'mtimg')); c.title = fullName(e); }
         g.append(c);
       }
     }
@@ -1228,6 +1517,7 @@
         v: 1, mine: S.mine, opp: S.opp, mode: S.mode, range: S.range, n: S.n, tab: currentTab(), nick: $('#mine-nick').value,
         lastRun: S.lastRun, positions: posOk ? { lutas: P.lutas, advs: P.advs, pos: P.pos, hopeless: !!P.hopeless } : null,
         undo: S.undo && S.undo.mine === S.mine ? { casas: S.undo.casas } : null,
+        customUndo: S.customUndo && S.customUndo.from === S.mine ? { team: S.customUndo.team } : null,
       }));
     } catch { /* storage off or full: the page just starts clean */ }
   }
@@ -1237,7 +1527,8 @@
     const okTeam = (x) => x && Array.isArray(x.entries) && Array.isArray(x.casas) && typeof x.nick === 'string';
     if (!snap || snap.v !== 1 || !okTeam(snap.mine)) return false;
     S.restoring = true;
-    S.mine = snap.mine;
+    S.mine = cleanTeam(snap.mine);
+    S.customUndo = okTeam(snap.customUndo && snap.customUndo.team) ? { from: S.mine, team: cleanTeam(snap.customUndo.team) } : null;
     S.opp = okTeam(snap.opp) ? snap.opp : null;
     S.mode = snap.mode === 'range' ? 'range' : 'one';
     if (snap.range && Number.isInteger(snap.range.de) && Number.isInteger(snap.range.ate)) S.range = { de: snap.range.de, ate: snap.range.ate };
@@ -1275,6 +1566,24 @@
   // ---------- start ----------
   function bind() {
     $('#best').addEventListener('click', bestPosition);
+    $('#custom-add').addEventListener('click', () => openCustom(null));
+    $('#custom-read').addEventListener('click', readCustom);
+    $('#custom-text').addEventListener('input', customReset);
+    $('#custom-species').addEventListener('change', readCustom);
+    $('#custom-fill').addEventListener('click', confirmCustom);
+    $('#custom-replace').addEventListener('click', confirmCustom);
+    $('#custom-cancel').addEventListener('click', closeCustom);
+    $('#custom-close').addEventListener('click', closeCustom);
+    $('#custom').addEventListener('close', () => { $('#custom-text').value = ''; customReset(); });
+    $('#team-undo').addEventListener('click', undoCustom);
+    $('#team-copy').addEventListener('click', copyTeamCode);
+    $('#team-paste').addEventListener('click', openCode);
+    $('#code-read').addEventListener('click', readTeamCode);
+    $('#code-text').addEventListener('input', codeReset);
+    $('#code-import').addEventListener('click', importTeamCode);
+    $('#code-cancel').addEventListener('click', closeCode);
+    $('#code-close').addEventListener('click', closeCode);
+    $('#code').addEventListener('close', () => { $('#code-text').value = ''; codeReset(); });
     $('#mode').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-mode]'); if (b) setMode(b.dataset.mode); });
     $('#r-from').addEventListener('change', () => readRange('from'));
     $('#r-to').addEventListener('change', () => readRange('to'));

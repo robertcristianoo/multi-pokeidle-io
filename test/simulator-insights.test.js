@@ -64,7 +64,7 @@ app.whenReady().then(async () => {
     check((await run("document.querySelector('#step-result .lockmsg').textContent")) === PT['sim.ui.lock.result'], 'the locked result step says what comes first');
     check(await run("document.getElementById('step-mine').classList.contains('next') && !document.getElementById('step-opp').classList.contains('next')"), 'at the start the first step is the one highlighted');
     await run(`(() => { document.getElementById('mine-nick').value = 'Amy'; document.getElementById('mine-form').requestSubmit(); })()`);
-    check(await waitFor(() => run('document.querySelectorAll("#mine-team .pk").length === 3'), 8000), 'your team loads');
+    check(await waitFor(() => run('document.querySelectorAll("#mine-team .pk:not(.slot)").length === 3'), 8000), 'your team loads');
     check(await run("!document.getElementById('step-opp').inert && document.getElementById('step-result').inert"), 'with your team loaded the opponent step opens and the result step stays locked');
     check(await run("document.getElementById('step-opp').classList.contains('next') && !document.getElementById('step-mine').classList.contains('next') && document.activeElement.id === 'opp-search'"), 'after your team the opponent step is highlighted and takes the cursor');
     // the opponent field lists every known trainer in ranking order on click, and narrows while typing
