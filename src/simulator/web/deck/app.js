@@ -793,16 +793,38 @@
     $('#progress').hidden = false;
     $('#progress i').style.width = '0%';
     $('#sim-msg').textContent = '';
-    const worker = new Worker('../js/luta-worker.js');
-    S.worker = worker;
-    worker.onerror = () => { stop(); $('#sim-msg').textContent = t('sim.ui.simError'); };
-    worker.onmessage = (ev) => {
-      const m = ev.data || {};
-      if (m.id !== id) return;
-      if (m.t === 'progresso') $('#progress i').style.width = `${Math.round((100 * m.feitas) / m.total)}%`;
-      else if (m.t === 'fim') { stop(); saveSpeed('one', startedAt, m.resultados[0].lutas); showResult(m.resultados[0], mine, opp); }
-    };
-    worker.postMessage({ t: 'simular', id, n: S.n, confrontos: [{ rotulo: 'duel', a, b }] });
+    // the fights of this matchup are shared by several workers; each fight keeps its number, so the result is the one a single worker gives
+    const parts = window.SimParallel.split(S.n, (navigator.hardwareConcurrency || 2) - 1);
+    const pool = [];
+    S.pool = pool;
+    const answers = new Array(parts.length);
+    const frac = parts.map(() => 0);
+    let pending = parts.length;
+    const fail = () => { if (S.pool === pool) { stop(); $('#sim-msg').textContent = t('sim.ui.simError'); } };
+    parts.forEach((part, w) => {
+      const worker = new Worker('../js/luta-worker.js');
+      pool.push(worker);
+      worker.onerror = fail;
+      worker.onmessage = (ev) => {
+        const m = ev.data || {};
+        if (m.id !== id * 1000 + w || S.pool !== pool) return;
+        if (m.t === 'progresso') {
+          frac[w] = m.feitas / m.total;
+          const done = frac.reduce((sum, f, k) => sum + f * parts[k].n, 0) / S.n;
+          $('#progress i').style.width = `${Math.round(done * 100)}%`;
+        } else if (m.t === 'erro') fail();
+        else if (m.t === 'fim') {
+          answers[w] = m.resultados[0];
+          if (--pending === 0) {
+            const r = window.SimParallel.merge(answers);
+            stop();
+            saveSpeed('one', startedAt, r.lutas);
+            showResult(r, mine, opp);
+          }
+        }
+      };
+      worker.postMessage({ t: 'simular', id: id * 1000 + w, sid: id, inicio: part.inicio, n: part.n, confrontos: [{ rotulo: 'duel', a, b }] });
+    });
   }
 
   function showResult(r, mine, opp) {

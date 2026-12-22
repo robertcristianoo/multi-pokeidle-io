@@ -34,14 +34,16 @@ function avaliar({cands,n,inicio,placar}){
  });
 }
 self.onmessage=e=>{const m=e.data||{};if(m.t==='cancelar'){cancelado=m.id;return;}if(m.t==='preparar'){prep={base:m.base,bs:m.bs};return;}if(m.t==='avaliar'){try{postMessage({t:'avaliado',id:m.id,r:avaliar(m)});}catch(err){postMessage({t:'erro',id:m.id,msg:String(err?.message||err).slice(0,200)});}return;}if(m.t==='simular')simular(m).catch(err=>postMessage({t:'erro',id:m.id,msg:String(err?.message||err).slice(0,200)}));};
-async function simular({id,n,confrontos}){
+// inicio: number of the first fight of this slice and sid: the id the seeds come from, both given when one matchup is split over
+// several workers; with neither, the fights are numbered from 0 and the seeds come from the message id.
+async function simular({id,n,confrontos,inicio=0,sid}){
  cancelado=null;const total=n*confrontos.length,resultados=[];let feitas=0;
  for(const c of confrontos){
   const r={rotulo:c.rotulo,lutas:0,vitoriasA:0,empates:0,duracaoMedia:0,hpSobraA:0},placar=c.placar?new Uint8Array(n):null;
   const acc=[...c.a,...c.b].map(()=>({dano:0,recebido:0,abates:0,caiu:0,tipos:{},efeitos:{},queda:{}}));
   let dur=0,sobra=0;
   for(let i=0;i<n;i++){
-   const {luta,ponto,meuLado}=lutaDe(c.a,c.b,(id*100003+i*7919+(c.semente??feitas)*1009)>>>0,i%2===1);if(placar)placar[i]=ponto*2;
+   const {luta,ponto,meuLado}=lutaDe(c.a,c.b,((sid??id)*100003+(inicio+i)*7919+(c.semente??(inicio+feitas))*1009)>>>0,(inicio+i)%2===1);if(placar)placar[i]=ponto*2;
    r.lutas++;dur+=luta.ms/1000;
    r.vitoriasA+=ponto;if(luta.empate)r.empates++;
    if(ponto===1){const meus=luta.unidades.filter(u=>u.lado===meuLado);sobra+=meus.reduce((s,u)=>s+Math.max(0,u.hp),0)/meus.reduce((s,u)=>s+u.hpMax,0);}
