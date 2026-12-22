@@ -90,6 +90,9 @@ app.whenReady().then(async () => {
     await click('edit-add');
     check((await text('edit-refsum')).includes('+3'), 'the refine total shows +3 after adding 3 to HP');
     check((await run('document.getElementById("edit-refs").querySelector("input").value')) === '3', 'the three points are on HP');
+    check((await run('document.getElementById("edit-ref-5").disabled && document.getElementById("edit-ref-5").value === "0"')) === true, 'the Speed refine is locked at 0, as the game does not refine Speed');
+    check((await run('document.getElementById("edit-add-stat").options.length')) === 5, 'the refine can be added to five stats, not to Speed');
+    check((await run('document.getElementById("edit-passive") === null')) === true, 'the editor has no passive field, because the passive follows the species');
 
     // 3. a value out of range or empty: the field is named and Apply is off
     await setVal('edit-quality', '2');
@@ -127,7 +130,8 @@ app.whenReady().then(async () => {
     check((await run('document.querySelector("#mine-team .pk:not(.slot) .pklvl").textContent')) === new Intl.NumberFormat('pt-BR').format(9000), 'the card shows the new level');
     check((await run('document.getElementById("team-revert").hidden')) === false, 'the revert-all button is shown while a Pokémon is edited');
     check((await run('document.getElementById("mine-msg").textContent')) === PT['sim.edit.applied'].replace('{n}', '1'), 'the team says which Pokémon was edited and that the result is cleared');
-    check((await run('!!document.querySelector("#mine-team .pk:not(.slot) .edit-btn") && document.activeElement?.classList.contains("edit-btn")')) === true, 'the focus goes back to the Edit button of that card');
+    // the focus goes back to the Edit button of the card, unless the page has just moved it on to the next step (Simulate, the opponent field or the range)
+    check(await waitFor(async () => (await run('!!document.querySelector("#mine-team .pk:not(.slot) .edit-btn") && (document.activeElement?.classList.contains("edit-btn") || ["simulate", "opp-search", "r-from"].includes(document.activeElement?.id))')) === true, 2000), 'the focus goes back to the Edit button of that card, or on to the next step');
 
     // 7. the team code carries the edited values and not the original
     await run('(() => { navigator.clipboard.writeText = async (t) => { window.__copied = t; }; })()');
@@ -166,6 +170,7 @@ app.whenReady().then(async () => {
     await run('document.querySelector("#mine-team .pk:not(.slot) .edit-btn").click()');
     await waitFor(() => open('edit'), 3000);
     await run('(() => { const s = document.getElementById("edit-shiny"); s.checked = !s.checked; s.dispatchEvent(new Event("input")); })()');
+    await waitFor(async () => (await run('!document.getElementById("edit-apply").disabled')) === true, 3000); // Apply is clicked once the form has settled
     await click('edit-apply');
     check(await waitFor(async () => (await run('document.querySelector("#mine-team .pk:not(.slot) .tag.mod")')) !== null, 3000), 'a shiny change is applied and marked');
     await click('team-revert');

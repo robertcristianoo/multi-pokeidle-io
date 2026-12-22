@@ -409,7 +409,8 @@
   // it stands and the team with this change, in one worker message with the same seeds, so the difference is the change alone.
   const STAT_LABELS = ['HP', 'ATK', 'DEF', 'SP.ATK', 'SP.DEF', 'SPD'];
   const EDIT = { idx: null, cmp: null, cmpId: 0 };
-  const passiveOf = (e) => U.passiveIdOf(e);
+  // the passive of the species, as the engine can use it: one it does not model counts as none (as the old selector did)
+  const passiveOf = (e) => { const p = U.passiveIdOf(e); return p && passiveIds().includes(p) ? p : null; };
   const statsOfEntry = (e, level) => U.statsOf(e, level);
   const ivInputs = () => [...$('#edit-ivs').querySelectorAll('input')];
   const refInputs = () => [...$('#edit-refs').querySelectorAll('input')];
@@ -432,10 +433,12 @@
     };
     grid('#edit-ivs', 'edit-iv');
     grid('#edit-refs', 'edit-ref');
-    $('#edit-add-stat').replaceChildren(...STAT_LABELS.map((n, i) => new Option(n, String(i))));
+    const speedRef = refInputs()[5];
+    speedRef.value = '0';
+    speedRef.disabled = true; // the game does not refine Speed
+    $('#edit-add-stat').replaceChildren(...STAT_LABELS.slice(0, 5).map((n, i) => new Option(n, String(i))));
     $('#edit-zmove').replaceChildren(new Option(t('sim.custom.noZ'), ''), ...window.SimCustom.TYPES.map((id) => new Option(typeName(id), id)));
     $('#edit-cat').replaceChildren(new Option(t('sim.custom.physical'), 'physical'), new Option(t('sim.custom.special'), 'special'));
-    $('#edit-passive').replaceChildren(new Option(t('sim.custom.passive.none'), ''), ...window.SimPassives.list.map((p) => new Option(p.name, p.id)));
     $('#edit-potency').replaceChildren(...[1, 2, 3, 4, 5].map((n) => new Option(`P${n}`, String(n))));
   }
 
@@ -451,10 +454,11 @@
     if (ivs.some((v) => v === null)) return { ok: false, field: 'ivs' };
     const refino = refInputs().map((x) => E.parseWhole(x.value));
     if (refino.some((v) => v === null)) return { ok: false, field: 'refino' };
+    refino[5] = 0;
     const draft = {
       nivel, shiny: $('#edit-shiny').checked, potencia: Number($('#edit-potency').value), qualidade, ivs, refino,
       zmove: $('#edit-zmove').value || null, fisico: $('#edit-cat').value === 'physical', zInicial: $('#edit-zinicial').checked,
-      passiva: $('#edit-passive').value || null,
+      passiva: passiveOf(cur), // the passive follows the species, as in the game
     };
     const cand = E.applyDraft(cur, draft, passiveOf);
     const field = E.badFieldOf(cand, speciesList(), passiveIds());
@@ -467,11 +471,10 @@
     $('#edit-shiny').checked = d.shiny;
     $('#edit-potency').value = String(d.potencia);
     ivInputs().forEach((x, i) => { x.value = String(d.ivs[i]); });
-    refInputs().forEach((x, i) => { x.value = String(d.refino[i]); });
+    refInputs().forEach((x, i) => { x.value = String(i === 5 ? 0 : d.refino[i]); });
     $('#edit-zmove').value = d.zmove || '';
     $('#edit-cat').value = d.fisico ? 'physical' : 'special';
     $('#edit-zinicial').checked = d.zInicial;
-    $('#edit-passive').value = d.passiva || '';
   }
 
   // the comparison needs one opponent (a range is not covered yet): the reason is the text shown, '' when it can run
@@ -588,6 +591,7 @@
   function closeEdit() { $('#edit').close(); }
   // any way of closing (Apply, Cancel, Close, Escape) stops a running comparison; the focus goes back to the card's Edit button
   function onEditClose() {
+    if ($('#edit').open) return; // a late close event of an earlier opening must not clear the edit of the dialog that is open now
     cancelCompare();
     const idx = EDIT.idx;
     EDIT.idx = null;
@@ -1837,7 +1841,7 @@
     $('#edit-compare').addEventListener('click', compareEdit);
     $('#edit-cmp-stop').addEventListener('click', () => { cancelCompare(); $('#edit-cmp-msg').textContent = ''; });
     $('#edit').addEventListener('close', onEditClose);
-    for (const id of ['#edit-level', '#edit-quality', '#edit-potency', '#edit-shiny', '#edit-zmove', '#edit-cat', '#edit-zinicial', '#edit-passive']) $(id).addEventListener('input', refreshEdit);
+    for (const id of ['#edit-level', '#edit-quality', '#edit-potency', '#edit-shiny', '#edit-zmove', '#edit-cat', '#edit-zinicial']) $(id).addEventListener('input', refreshEdit);
     $('#custom-add').addEventListener('click', () => openCustom(null));
     $('#custom-read').addEventListener('click', readCustom);
     $('#custom-text').addEventListener('input', customReset);
