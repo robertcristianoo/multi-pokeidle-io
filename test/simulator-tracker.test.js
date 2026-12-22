@@ -149,7 +149,7 @@ app.whenReady().then(async () => {
     let pace = 0;
     const w5 = world([]);
     await T.collectTop({ fetchFn: (...a) => { pace++; return w5.fetchFn(...a); }, catalog: cat, limit: 20, sleep: w5.sleep, clock: w5.clock });
-    check(w5.clock() >= (pace - 1) * 500, `requests leave at most two per second (${pace} requests take at least ${(pace - 1) * 500} ms)`);
+    check(T.MIN_GAP_MS === 250 && w5.clock() >= (pace - 1) * 250, `requests leave at most four per second (${pace} requests take at least ${(pace - 1) * 250} ms)`);
     const short = [];
     const w2 = world(short);
     const part = await T.collectTop({ fetchFn: w2.fetchFn, catalog: cat, limit: 250, sleep: w2.sleep, clock: w2.clock });
@@ -175,6 +175,72 @@ app.whenReady().then(async () => {
     const wd = world([]);
     const timed = await T.collectTop({ fetchFn: wd.fetchFn, catalog: cat, maxMs: 1000, sleep: wd.sleep, clock: () => (++ticks > 300 ? 1e12 : 0) });
     check(timed.parcial === true && timed.motivo === 'time' && timed.jogadores.length > 0 && timed.jogadores.length < 1000, 'a reading past its time limit is partial and keeps the players already read');
+
+    // incremental reading: a player whose points are unchanged keeps the team read before; nobody else is spared
+    const tally = (w, t) => async (url, ...a) => { const r = new URL(url).pathname.split('/').pop(); t[r] = (t[r] || 0) + 1; return w.fetchFn(url, ...a); };
+    const at = () => new Date('2026-12-19T13:00:00Z');
+    const base = world([], {});
+    const first = await T.collectTop({ fetchFn: base.fetchFn, catalog: cat, limit: 30, sleep: base.sleep, clock: base.clock, now: () => new Date('2026-12-19T12:00:00Z') });
+    check(first.versao === T.READING_VERSION && first.lidos === 30 && first.reaproveitados === 0 && first.jogadores.every((p) => p.lidoEm === '2026-12-19T12:00:00.000Z'), 'a full reading counts what it read and stamps each player with the time it was read');
+    const t1 = {};
+    const w6 = world([]);
+    const again = await T.collectTop({ fetchFn: tally(w6, t1), catalog: cat, limit: 30, previous: first, sleep: w6.sleep, clock: w6.clock, now: at });
+    check(t1.ladder === 1 && !t1.partidas && !t1.partida, `a reading with nothing changed asks only for the ladder (${JSON.stringify(t1)})`);
+    check(again.lidos === 0 && again.reaproveitados === 30 && again.jogadores.length === 30 && JSON.stringify(again.jogadores.map((p) => p.time)) === JSON.stringify(first.jogadores.map((p) => p.time)), 'every team is carried over unchanged');
+    check(again.jogadores[4].lidoEm === '2026-12-19T12:00:00.000Z' && again.lidoEm === '2026-12-19T13:00:00.000Z', 'a carried player keeps the time of the reading that produced the team, and the reading has its own time');
+    const moved = JSON.parse(JSON.stringify(first));
+    moved.jogadores[3].pontos += 5;
+    const t2 = {};
+    const w7 = world([]);
+    const one = await T.collectTop({ fetchFn: tally(w7, t2), catalog: cat, limit: 30, previous: moved, sleep: w7.sleep, clock: w7.clock, now: at });
+    check(one.lidos === 1 && one.reaproveitados === 29 && t2.partidas === 1 && one.jogadores[3].lidoEm === '2026-12-19T13:00:00.000Z' && one.jogadores[3].pontos === first.jogadores[3].pontos, 'only the player whose points changed is read again, and the points come from the ladder');
+    const oldSeason = JSON.parse(JSON.stringify(first));
+    oldSeason.semana = '2026-12-06';
+    const w8 = world([]);
+    check((await T.collectTop({ fetchFn: w8.fetchFn, catalog: cat, limit: 30, previous: oldSeason, sleep: w8.sleep, clock: w8.clock, now: at })).lidos === 30, 'a reading from another season is not reused');
+    const newer = JSON.parse(JSON.stringify(first));
+    newer.versao = T.READING_VERSION + 1;
+    const w9 = world([]);
+    check((await T.collectTop({ fetchFn: w9.fetchFn, catalog: cat, limit: 30, previous: newer, sleep: w9.sleep, clock: w9.clock, now: at })).lidos === 30, 'a reading of another version is not reused');
+    const old = JSON.parse(JSON.stringify(first));
+    delete old.versao;
+    delete old.jogadores.forEach((p) => delete p.lidoEm);
+    const w10 = world([]);
+    const legacy = await T.collectTop({ fetchFn: w10.fetchFn, catalog: cat, limit: 30, previous: old, sleep: w10.sleep, clock: w10.clock, now: at });
+    check(legacy.reaproveitados === 30 && legacy.jogadores[0].lidoEm === '2026-12-19T12:00:00.000Z', 'a reading made before versions and per-player times is reused, with the time of the whole reading');
+    const web = JSON.parse(JSON.stringify(first));
+    web.fonte = 'app';
+    const w11 = world([]);
+    check((await T.collectTop({ fetchFn: w11.fetchFn, catalog: cat, limit: 30, previous: web, sleep: w11.sleep, clock: w11.clock, now: at })).lidos === 30, 'a reading from another source is not reused');
+    for (const bad of [null, {}, { jogadores: 'x' }, { fonte: 'tracker', jogadores: [null, { nick: 'p1' }] }]) {
+      const wb = world([]);
+      check((await T.collectTop({ fetchFn: wb.fetchFn, catalog: cat, limit: 10, previous: bad, sleep: wb.sleep, clock: wb.clock })).lidos === 10, 'a previous reading that is empty or malformed only means a full reading');
+    }
+
+    // a team carried for more than a week is read again, but only the oldest AGE_REFRESH_MAX players per reading
+    const wbig = world([], { total: 1000 });
+    const big = await T.collectTop({ fetchFn: wbig.fetchFn, catalog: cat, limit: 400, sleep: wbig.sleep, clock: wbig.clock, now: () => new Date('2026-12-01T00:00:00Z') });
+    big.jogadores.forEach((p, i) => { p.lidoEm = new Date(Date.UTC(2026, 11, 1) - i * 1000).toISOString(); });
+    const t3 = {};
+    const wb2 = world([], { total: 1000 });
+    const aged = await T.collectTop({ fetchFn: tally(wb2, t3), catalog: cat, limit: 400, previous: big, sleep: wb2.sleep, clock: wb2.clock, now: () => new Date('2026-12-19T00:00:00Z') });
+    check(aged.lidos === T.AGE_REFRESH_MAX && aged.reaproveitados === 400 - T.AGE_REFRESH_MAX && t3.partidas === T.AGE_REFRESH_MAX, `expired teams are refreshed ${T.AGE_REFRESH_MAX} at a time (${aged.lidos} read)`);
+    check(aged.jogadores[399].lidoEm === '2026-12-19T00:00:00.000Z' && aged.jogadores[0].lidoEm !== '2026-12-19T00:00:00.000Z', 'the oldest teams are the ones refreshed');
+    const fresh = JSON.parse(JSON.stringify(first));
+    const w12 = world([]);
+    check((await T.collectTop({ fetchFn: w12.fetchFn, catalog: cat, limit: 30, previous: fresh, sleep: w12.sleep, clock: w12.clock, now: () => new Date(Date.parse('2026-12-19T12:00:00Z') + T.REUSE_MAX_AGE_MS - 1000) })).lidos === 0, 'a team just under a week old is still carried over');
+
+    // a player the reading cannot refresh keeps the earlier team instead of vanishing
+    const failing = JSON.parse(JSON.stringify(first));
+    failing.jogadores[7].pontos += 1;
+    const wf = world([], { failPlayer: 'p7' });
+    const kept = await T.collectTop({ fetchFn: wf.fetchFn, catalog: cat, limit: 30, previous: failing, sleep: wf.sleep, clock: wf.clock, now: at });
+    check(kept.jogadores.length === 30 && kept.desatualizados === 1 && kept.jogadores[7].nick === 'p7' && kept.jogadores[7].lidoEm === '2026-12-19T12:00:00.000Z' && kept.lidos === 0, 'a player whose request keeps failing keeps the team read before');
+    const stalled = JSON.parse(JSON.stringify(first));
+    stalled.jogadores.forEach((p) => { p.pontos += 1; });
+    const wst = world([], { throttleFrom: 10 });
+    const cut = await T.collectTop({ fetchFn: wst.fetchFn, catalog: cat, limit: 30, previous: stalled, sleep: wst.sleep, clock: wst.clock, now: at });
+    check(cut.parcial === true && cut.jogadores.length === 30 && cut.desatualizados > 0 && cut.lidos < 30, `when the tracker throttles, the players not read keep their earlier team (${cut.desatualizados} kept)`);
   } catch (err) {
     console.error(err);
     check(false, `unexpected error: ${err.message}`);

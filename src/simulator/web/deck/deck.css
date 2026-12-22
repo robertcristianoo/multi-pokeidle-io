@@ -61,6 +61,7 @@ button.wide { width: 100%; padding: 9px 12px; font-size: 14px; }
 .rng { padding: 0 7px; border: 1px solid rgba(163, 92, 255, 0.4); border-radius: 999px; color: var(--violet); white-space: nowrap; }
 
 .combo { position: relative; }
+.datainfo { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); white-space: pre-line; }
 #opp-list { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px; list-style: none; background: #17171e; border: 1px solid var(--violet); border-radius: 8px; max-height: 300px; overflow: auto; box-shadow: 0 6px 22px #000c; }
 #opp-list li { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
 #opp-list li:hover { background: var(--violet-soft); }
