@@ -22,7 +22,7 @@
   // the values the editor shows and changes; `passiva` is the passive the entry has now (the engine's rule, see units.js)
   function draftOf(e, passiva) {
     return {
-      nivel: e.nivel, shiny: e.shiny === true, potencia: e.potencia, qualidade: e.qualidade, ivs: e.ivs.slice(), refino: e.refino.slice(),
+      especie: e.especie, nivel: e.nivel, shiny: e.shiny === true, potencia: e.potencia, qualidade: e.qualidade, ivs: e.ivs.slice(), refino: e.refino.slice(),
       zmove: e.zmove || null, fisico: e.fisico === true, zInicial: e.zInicial === true, passiva: passiva || null,
     };
   }
@@ -30,7 +30,7 @@
   function playOf(e, passiva) {
     const z = e.zmove || null;
     return {
-      nivel: e.nivel, shiny: e.shiny === true, potencia: e.potencia, qualidade: e.qualidade, ivs: e.ivs, refino: e.refino, zmove: z,
+      especie: e.especie, nivel: e.nivel, shiny: e.shiny === true, potencia: e.potencia, qualidade: e.qualidade, ivs: e.ivs, refino: e.refino, zmove: z,
       fisico: z !== null && e.fisico === true, zInicial: z !== null && e.zInicial === true, passiva: passiva || null,
     };
   }
@@ -43,7 +43,7 @@
     const z = d.zmove || null;
     return {
       ...orig, source: 'custom', check: 'unchecked',
-      nivel: d.nivel, shiny: d.shiny === true, potencia: d.potencia, qualidade: d.qualidade, ivs: d.ivs.slice(), refino: d.refino.slice(),
+      especie: d.especie, nivel: d.nivel, shiny: d.shiny === true, potencia: d.potencia, qualidade: d.qualidade, ivs: d.ivs.slice(), refino: d.refino.slice(),
       zmove: z, fisico: z !== null && d.fisico === true, zInicial: z !== null && d.zInicial === true, passiva: d.passiva || null,
       orig,
     };
@@ -59,6 +59,17 @@
     }, species, passives);
   }
   const validOrig = (o, species, passives) => badFieldOf(o, species, passives) === null;
+
+  // The forms an entry can take in the editor, as the Pokédex of the simulator links them: the base species and each Mega that points
+  // to it by `megaBase` (Garchomp, Mega Garchomp and Mega Garchomp Z). `species` is the catalog list. An empty list means there is
+  // no choice: the species has no Mega, or it is not in the catalog.
+  function formsOf(especie, species) {
+    const own = species.find((x) => x.id === especie);
+    if (!own) return [];
+    const base = own.megaBase || own.id;
+    const ids = [base, ...species.filter((x) => x.megaBase === base).map((x) => x.id)].filter((id, i, a) => a.indexOf(id) === i && species.some((x) => x.id === id));
+    return ids.length > 1 ? ids : [];
+  }
 
   const refineTotal = (r) => r.reduce((s, v) => s + v, 0);
   const addRefine = (r, i, n) => r.map((v, k) => (k === i ? v + n : v));
@@ -86,7 +97,7 @@
     return /^\d(?:[.,]\d{1,3})?$/.test(t) ? Number(t.replace(',', '.')) : null;
   };
 
-  const api = { draftOf, applyDraft, badFieldOf, validOrig, isEdited, editedCount, origOf, refineTotal, addRefine, statRows, parseWhole, parseQuality };
+  const api = { draftOf, applyDraft, formsOf, badFieldOf, validOrig, isEdited, editedCount, origOf, refineTotal, addRefine, statRows, parseWhole, parseQuality };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SimEdit = api;
 })(typeof window !== 'undefined' ? window : globalThis);

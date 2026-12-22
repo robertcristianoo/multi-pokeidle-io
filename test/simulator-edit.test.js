@@ -97,6 +97,21 @@ app.whenReady().then(() => {
   check(cases.every(([patch, field]) => bad({ ...SHEET, ...patch }) === field), 'each out-of-range field is named (level, power, quality, IV, refine, Z-Move, passive, shiny, species)');
   check(bad({ ...SHEET, nivel: 200000 }) === null && bad({ ...SHEET, refino: [9999, 9999, 9999, 9999, 9999, 9999] }) === null, 'the limits themselves are accepted (level 200,000 and refine 9,999)');
 
+  // ---- the forms of a species: the base and its Megas, as the Pokédex of the simulator links them ----
+  const SAME = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  check(SAME(E.formsOf(445, SPECIES), [445, 3445, 9445]), 'Garchomp has two forms besides itself: Mega Garchomp and Mega Garchomp Z');
+  check(SAME(E.formsOf(3445, SPECIES), [445, 3445, 9445]) && SAME(E.formsOf(9445, SPECIES), [445, 3445, 9445]), 'a Mega lists the same forms as its base');
+  check(SAME(E.formsOf(6, SPECIES), [6, 3006, 9006]), 'Charizard has Mega Charizard Y and Mega Charizard X');
+  check(E.formsOf(411, SPECIES).length === 0 && E.formsOf(999999, SPECIES).length === 0, 'a species without a Mega, or one the catalog does not know, has no choice of form');
+  const GAR = { ...BAST, especie: 445, shiny: false, zmove: null, fisico: true, aoe: false };
+  const toMega = { ...E.draftOf(GAR, passiveOf(GAR)), especie: 3445, passiva: SU.passiveOf(3445) || null };
+  const mega = E.applyDraft(GAR, toMega, passiveOf);
+  check(mega.especie === 3445 && E.isEdited(mega) && mega.orig.especie === 445, 'the Mega form is an edit that remembers the Pokémon it came from');
+  check(statsOf(mega, 100).atk > statsOf(GAR, 100).atk && statsOf(mega, 100).spAtk > statsOf(GAR, 100).spAtk, 'the stats are the ones of the Mega (Mega Garchomp has more ATK and SP.ATK)');
+  check(bad(mega) === null, 'the Mega form passes the same checks of the stored entries');
+  check(E.origOf(mega).especie === 445 && E.applyDraft(mega, E.draftOf(GAR, passiveOf(GAR)), passiveOf).especie === 445 && !E.isEdited(E.applyDraft(mega, E.draftOf(GAR, passiveOf(GAR)), passiveOf)), 'going back to the first form gives the original entry, not marked as edited');
+  check(SAME(E.draftOf(mega, passiveOf(mega)).especie, 3445), 'the draft of an edited entry starts at its current form');
+
   // ---- what the form gives ----
   check(E.parseWhole('5,367') === 5367 && E.parseWhole('5.367') === 5367 && E.parseWhole('5367') === 5367 && E.parseWhole(' 7235 ') === 7235, 'a whole number with or without the thousands separator');
   check(E.parseWhole('') === null && E.parseWhole('   ') === null && E.parseWhole('5.3') === null && E.parseWhole('12a') === null && E.parseWhole('-4') === null, 'an empty box, decimals, letters and minus are not numbers (empty is not 0)');

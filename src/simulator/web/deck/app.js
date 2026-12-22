@@ -411,6 +411,12 @@
   const EDIT = { idx: null, cmp: null, cmpId: 0 };
   // the passive of the species, as the engine can use it: one it does not model counts as none (as the old selector did)
   const passiveOf = (e) => { const p = U.passiveIdOf(e); return p && passiveIds().includes(p) ? p : null; };
+  // the passive of the form the editor picked: the one of the entry when the species is the same, else the species passive (as the Pokédex has it)
+  const passiveOfForm = (cur, especie) => {
+    if (especie === cur.especie) return passiveOf(cur);
+    const p = U.passiveOf(especie);
+    return p && passiveIds().includes(p) ? p : null;
+  };
   const statsOfEntry = (e, level) => U.statsOf(e, level);
   const ivInputs = () => [...$('#edit-ivs').querySelectorAll('input')];
   const refInputs = () => [...$('#edit-refs').querySelectorAll('input')];
@@ -455,17 +461,26 @@
     const refino = refInputs().map((x) => E.parseWhole(x.value));
     if (refino.some((v) => v === null)) return { ok: false, field: 'refino' };
     refino[5] = 0;
+    const form = $('#edit-form-row').hidden ? cur.especie : Number($('#edit-form').value);
     const draft = {
-      nivel, shiny: $('#edit-shiny').checked, potencia: Number($('#edit-potency').value), qualidade, ivs, refino,
+      especie: form, nivel, shiny: $('#edit-shiny').checked, potencia: Number($('#edit-potency').value), qualidade, ivs, refino,
       zmove: $('#edit-zmove').value || null, fisico: $('#edit-cat').value === 'physical', zInicial: $('#edit-zinicial').checked,
-      passiva: passiveOf(cur), // the passive follows the species, as in the game
+      passiva: passiveOfForm(cur, form), // the passive follows the species, as in the game
     };
     const cand = E.applyDraft(cur, draft, passiveOf);
     const field = E.badFieldOf(cand, speciesList(), passiveIds());
     return field ? { ok: false, field } : { ok: true, draft, cand };
   }
 
+  // the form select: the species and its Megas, hidden when the species has none
+  function fillForm(d) {
+    const forms = E.formsOf(d.especie, speciesList());
+    $('#edit-form-row').hidden = forms.length < 2;
+    $('#edit-form').replaceChildren(...forms.map((id) => new Option(U.SPECIES.get(id)?.n || String(id), String(id))));
+    if (forms.length) $('#edit-form').value = String(d.especie);
+  }
   function fillEdit(d) {
+    fillForm(d);
     $('#edit-level').value = nf.format(d.nivel);
     $('#edit-quality').value = d.qualidade.toFixed(3);
     $('#edit-shiny').checked = d.shiny;
@@ -509,6 +524,10 @@
     $('#edit-refsum').textContent = t('sim.edit.refTotal', { n: E.refineTotal(refInputs().map((x) => E.parseWhole(x.value) ?? 0)) });
     $('#edit-msg').textContent = r.ok ? '' : t(EDIT_ERR[r.field] || 'sim.edit.err.other');
     $('#edit-apply').disabled = !r.ok;
+    if (r.ok) {
+      $('#edit-sprite').replaceChildren(sprite(r.cand, 'pkimg'));
+      $('#edit-name').textContent = nameOf(r.cand);
+    }
     const rows = r.ok ? E.statRows(cur, r.cand, statsOfEntry) : null;
     const body = $('#edit-stats tbody');
     body.replaceChildren();
@@ -1842,7 +1861,7 @@
     $('#edit-compare').addEventListener('click', compareEdit);
     $('#edit-cmp-stop').addEventListener('click', () => { cancelCompare(); $('#edit-cmp-msg').textContent = ''; });
     $('#edit').addEventListener('close', onEditClose);
-    for (const id of ['#edit-level', '#edit-quality', '#edit-potency', '#edit-shiny', '#edit-zmove', '#edit-cat', '#edit-zinicial']) $(id).addEventListener('input', refreshEdit);
+    for (const id of ['#edit-form', '#edit-level', '#edit-quality', '#edit-potency', '#edit-shiny', '#edit-zmove', '#edit-cat', '#edit-zinicial']) $(id).addEventListener('input', refreshEdit);
     $('#custom-add').addEventListener('click', () => openCustom(null));
     $('#custom-read').addEventListener('click', readCustom);
     $('#custom-text').addEventListener('input', customReset);
