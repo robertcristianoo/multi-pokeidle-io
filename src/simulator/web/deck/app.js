@@ -1981,6 +1981,19 @@
     if (note) note.innerHTML = t('sim.web.note', { n: sizeText() });
   }
 
+  // Beside the list of players: when the ranking was read and from when the next reading is expected (see refresh.js).
+  function renderDataInfo() {
+    const box = $('#data-info');
+    const st = window.SimRefresh.status(S.readAt, Date.now());
+    if (!st) {
+      box.hidden = true;
+      return;
+    }
+    const fmt = (ms) => new Date(ms).toLocaleString(window.lang, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    box.textContent = t('sim.ui.dataAt', { time: fmt(st.readAt) }) + '\n' + t(st.late ? 'sim.ui.dataLate' : 'sim.ui.dataNext', { time: fmt(st.nextAt) });
+    box.hidden = false;
+  }
+
   async function loadPlayers() {
     try {
       const r = await fetch('/simulador/adversarios.json', { cache: 'no-cache' });
@@ -1992,12 +2005,8 @@
       syncPicker();
       renderRange();
       applyListSize();
-      const at = new Date(data.lidoEm);
-      if (!Number.isNaN(at.getTime())) {
-        const pill = $('#data-at');
-        pill.textContent = t('sim.ui.dataAt', { time: at.toLocaleString(window.lang, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) });
-        pill.hidden = false;
-      }
+      S.readAt = data.lidoEm;
+      renderDataInfo();
     } catch { /* the page still works with a nick typed on the left */ }
   }
 
