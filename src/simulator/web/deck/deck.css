@@ -94,8 +94,9 @@ button.wide { width: 100%; padding: 9px 12px; font-size: 14px; }
 .track i.good { background: var(--green); } .track i.mid { background: var(--warn); } .track i.bad { background: var(--bad); }
 .stats { display: grid; gap: 6px; }
 .statinfo { min-width: 0; }
-.foot { margin-top: 14px; color: #6b6b78; font-size: 11px; text-align: center; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.foot { margin-top: 14px; color: #6b6b78; font-size: 11px; text-align: center; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
 .foot b { color: var(--text); font-weight: 700; }
+.foot a { color: inherit; }
 .brandlogo { width: 18px; height: 18px; border-radius: 4px; }
 
 .topright { display: flex; align-items: center; gap: 8px; }
