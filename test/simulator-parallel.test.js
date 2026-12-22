@@ -39,6 +39,21 @@ const P = require('../src/simulator/web/deck/parallel');
   check(P.merge([one]) === one, 'a single part is returned as it is');
 }
 
+// 2b. the stopping rule
+{
+  const q = P.plan(500), n = P.plan(1000), p = P.plan(5000);
+  check(q.early && q.first === 200 && q.step === 50 && n.early && !p.early && p.first === 5000, 'the quick and the normal precision stop early, the precise one plays every fight');
+  check(Math.abs(P.marginTarget(500) - 4.38) < 0.01 && Math.abs(P.marginTarget(1000) - 3.10) < 0.01, 'the target margin is the worst case of the card (4.4 and 3.1 points)');
+  check(P.wilson(0, 200).half > 0 && P.wilson(0, 200).half < 1.1 && P.wilson(200, 200).half < 1.1, 'the Wilson interval is not zero when every fight is lost or won');
+  const w = P.wilson(100, 200);
+  check(w.lo < 0.5 && w.hi > 0.5 && w.half > 6 && w.half < 7.5, `an even matchup after 200 fights is still wide (${w.half.toFixed(2)} points)`);
+  check(P.stopCheck(0, 200, q) && P.stopCheck(200, 200, q), 'a lopsided matchup stops after the first round');
+  check(!P.stopCheck(100, 200, q) && !P.stopCheck(125, 250, q), 'an even matchup keeps going');
+  check(P.stopCheck(250, 500, q) && P.stopCheck(500, 500, P.plan(500)), 'after every fight a run is done');
+  check(!P.stopCheck(0, 200, p) && !P.stopCheck(0, 4999, p) && P.stopCheck(0, 5000, p), 'the precise precision never stops before every fight');
+  check(P.split(50, 8, 5).length === 8 && P.split(50, 8).length === 2, 'a worker that is already running takes smaller slices than one that still has to start');
+}
+
 // 3. the real engine: one worker against several workers on the same matchup
 const entry = (id, level, zmove) => ({ especie: id, nivel: level, shiny: false, potencia: 3, qualidade: 1.5, ivs: [20, 20, 20, 20, 20, 20], refino: [0, 0, 0, 0, 0, 0], zmove, fisico: false });
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pksimpar-'));
@@ -85,6 +100,49 @@ app.whenReady().then(async () => {
     check(out.wins > 0 && out.wins < 120 && out.dmg > 0, `the matchup is not one-sided, so the comparison means something (${out.wins} wins of 120)`);
     check(out.dur && out.sobra, 'the mean duration and the mean life left match a single worker');
     check(out.pk, 'the means per Pokémon, the damage by type and the effects match a single worker');
+
+    // 4. the rounds: the run is the first fights of the sequence a single worker plays, and it stops where the rule says
+    const rounds = await run(`(async () => {
+      const U = window.SimUnits, P = window.SimParallel;
+      const e = (id, lvl, z) => (${entry.toString()})(id, lvl, z);
+      const team = (levels) => [e(3009, levels[0], 'WATER'), e(3006, levels[1], 'FIRE'), e(395, levels[2], 'WATER')].map((x, i) => U.toUnit(x, [0, 6, 12][i]));
+      const mine = team([1500, 1500, 1500]);
+      const ask = (msg) => new Promise((ok, bad) => {
+        const w = new Worker('../js/luta-worker.js');
+        w.onerror = bad;
+        w.onmessage = (ev) => { if (ev.data.t === 'fim') { w.terminate(); ok(ev.data.resultados[0]); } else if (ev.data.t === 'erro') bad(new Error(ev.data.msg)); };
+        w.postMessage(msg);
+      });
+      const out = [];
+      for (const [label, theirs] of [['lopsided', team([300, 300, 300])], ['even', team([1300, 1700, 1400])]]) {
+        const serial = await ask({ t: 'simular', id: 7, n: 500, confrontos: [{ rotulo: 'duel', a: mine, b: theirs, placar: true }] });
+        const winsAt = (n) => { let s = 0; for (let i = 0; i < n; i++) s += serial.placar[i] / 2; return s; };
+        const pl = P.plan(500);
+        let k = 500;
+        for (let m = 200; m < 500; m += 50) if (P.stopCheck(winsAt(m), m, pl)) { k = m; break; }
+        const pool = [];
+        const progress = [];
+        const r = await P.run({ plan: pl, cores: 5, pool, sid: 7, a: mine, b: theirs, spawn: () => new Worker('../js/luta-worker.js'), onProgress: (f) => progress.push(f) });
+        pool.forEach((w) => w.terminate());
+        out.push({ label, k, fights: r.fights, lutas: r.result.lutas, wins: r.result.vitoriasA, expectedWins: winsAt(k), early: r.early, workers: pool.length, progressOk: progress.length > 0 && progress[progress.length - 1] === k / 500 && progress.every((x, i) => i === 0 || x > progress[i - 1]) });
+      }
+      // a run that does not stop early plays every fight and gives what one worker gives
+      const theirs = team([1300, 1700, 1400]);
+      const serial = await ask({ t: 'simular', id: 7, n: 120, confrontos: [{ rotulo: 'duel', a: mine, b: theirs }] });
+      const pool = [];
+      const fixed = await P.run({ plan: { N: 120, first: 120, step: 120, early: false }, cores: 5, pool, sid: 7, a: mine, b: theirs, spawn: () => new Worker('../js/luta-worker.js') });
+      pool.forEach((w) => w.terminate());
+      out.push({ label: 'fixed', fights: fixed.fights, lutas: fixed.result.lutas, wins: fixed.result.vitoriasA, expectedWins: serial.vitoriasA, early: fixed.early, workers: pool.length });
+      return out;
+    })()`);
+    const lop = rounds.find((x) => x.label === 'lopsided'), even = rounds.find((x) => x.label === 'even'), fixed = rounds.find((x) => x.label === 'fixed');
+    check(lop.fights === lop.k && lop.lutas === lop.k && lop.wins === lop.expectedWins && lop.early, `a lopsided matchup stops where the rule says and plays the first fights of the sequence (${lop.k} fights, ${lop.wins} wins)`);
+    check(lop.k === 200, `a lopsided matchup needs only the first round (${lop.k})`);
+    check(even.fights === even.k && even.lutas === even.k && even.wins === even.expectedWins, `an even matchup stops where the rule says and plays the first fights of the sequence (${even.k} fights, ${even.wins} wins)`);
+    check(even.k > 200, `an even matchup needs more than the first round (${even.k})`);
+    check(lop.progressOk && even.progressOk, 'the progress grows with every round and ends at the fights played');
+    check(lop.workers > 1 && even.workers > 1, `the rounds use several workers (${lop.workers})`);
+    check(fixed.fights === 120 && fixed.lutas === 120 && fixed.wins === fixed.expectedWins && !fixed.early, 'a run that does not stop early plays every fight and gives what one worker gives');
   } catch (e) {
     check(false, `unexpected error: ${e.message}`);
   } finally {
