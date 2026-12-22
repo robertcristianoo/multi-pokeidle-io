@@ -60,6 +60,7 @@
     <div class="row">
       <button type="button" id="custom-add" data-i18n="sim.custom.add">Add from sheet</button>
       <button type="button" id="team-undo" hidden data-i18n="sim.custom.undo">Undo team change</button>
+      <button type="button" id="team-revert" hidden data-i18n="sim.edit.revertAll">Revert all edits</button>
       <button type="button" id="team-copy" data-i18n="sim.code.copy">Copy team code</button>
       <button type="button" id="team-paste" data-i18n="sim.code.paste">Paste team code</button>
     </div>
@@ -252,6 +253,74 @@
   </div>
 </dialog>
 
+<dialog id="edit" aria-labelledby="edit-title">
+  <div class="dlghead"><h2 id="edit-title" data-i18n="sim.edit.title">Edit a Pokémon</h2><button type="button" class="dlgx" id="edit-close" data-i18n="sim.custom.close">Close</button></div>
+  <p class="hint" data-i18n="sim.edit.hint"></p>
+  <div class="editname"><div id="edit-sprite"></div><b id="edit-name"></b><span id="edit-tag"></span></div>
+  <p class="msg dim" id="edit-estimate" hidden data-i18n="sim.edit.estimate"></p>
+  <div class="editbody">
+    <div class="editform">
+      <fieldset>
+        <legend data-i18n="sim.edit.gPower">Level, potency and quality</legend>
+        <div class="editfields">
+          <label><span data-i18n="sim.edit.level">Level</span><input id="edit-level" type="text" inputmode="numeric" autocomplete="off"></label>
+          <label><span data-i18n="sim.edit.potency">Potency</span><select id="edit-potency"></select></label>
+          <label><span data-i18n="sim.edit.quality">Quality (0.8 to 1.8)</span><input id="edit-quality" type="text" inputmode="decimal" autocomplete="off"></label>
+          <label class="check"><input id="edit-shiny" type="checkbox"> <span data-i18n="sim.edit.shiny">Shiny (x3)</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend data-i18n="sim.edit.ivs">IVs (1 to 32)</legend>
+        <div class="statgrid" id="edit-ivs"></div>
+      </fieldset>
+      <fieldset>
+        <legend><span data-i18n="sim.edit.refines">Refine</span> · <span id="edit-refsum"></span></legend>
+        <div class="statgrid" id="edit-refs"></div>
+        <div class="editadd">
+          <label><span data-i18n="sim.edit.addTo">Add refine to</span><select id="edit-add-stat"></select></label>
+          <label><span data-i18n="sim.edit.amount">Amount</span><input id="edit-add-n" type="text" inputmode="numeric" autocomplete="off" value="1"></label>
+          <button type="button" id="edit-add" data-i18n="sim.edit.add">Add</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend data-i18n="sim.edit.zTitle">Z-Move</legend>
+        <div class="editfields">
+          <label><span data-i18n="sim.edit.zType">Z-Move type</span><select id="edit-zmove"></select></label>
+          <label><span data-i18n="sim.edit.category">Category</span><select id="edit-cat"></select></label>
+          <label class="check"><input id="edit-zinicial" type="checkbox"> <span data-i18n="sim.custom.zinicial">Starter TM: Z-Move with half power</span></label>
+        </div>
+      </fieldset>
+    </div>
+    <div class="editres">
+      <table id="edit-stats">
+        <caption data-i18n="sim.edit.statsCap">Stats as the game prints them</caption>
+        <thead><tr><th data-i18n="sim.edit.col.stat">Stat</th><th data-i18n="sim.edit.col.now">Now</th><th data-i18n="sim.edit.col.after">With this change</th><th data-i18n="sim.edit.col.diff">Difference</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="hint" id="edit-battle"></p>
+      <section class="editfight" aria-labelledby="edit-fight-title">
+        <h3 id="edit-fight-title" data-i18n="sim.edit.fight">Fight comparison</h3>
+        <p class="hint" data-i18n="sim.edit.fightHint"></p>
+        <div class="row"><button type="button" class="primary" id="edit-compare" data-i18n="sim.edit.cmp">Compare the fight</button><button type="button" id="edit-cmp-stop" hidden data-i18n="sim.ui.stop">Stop</button></div>
+        <div class="bar" id="edit-progress" hidden><i></i></div>
+        <p class="msg" id="edit-cmp-msg" role="status"></p>
+        <div class="cmpres" id="edit-cmp-res" hidden>
+          <div class="cmpcard"><span data-i18n="sim.edit.cmp.now">Team now</span><b id="edit-cmp-now"></b></div>
+          <div class="cmpcard"><span data-i18n="sim.edit.cmp.after">With this change</span><b id="edit-cmp-after"></b></div>
+          <div class="cmpcard diff"><span data-i18n="sim.edit.cmp.diff">Difference</span><b id="edit-cmp-diff"></b></div>
+        </div>
+        <p class="hint" id="edit-cmp-note"></p>
+      </section>
+    </div>
+  </div>
+  <p class="msg" id="edit-msg" role="status"></p>
+  <div class="row custombtns">
+    <button type="button" id="edit-reset" data-i18n="sim.edit.reset">Reset to original</button>
+    <button type="button" class="primary" id="edit-apply" data-i18n="sim.edit.apply">Apply</button>
+    <button type="button" id="edit-cancel" data-i18n="sim.custom.cancel">Cancel</button>
+  </div>
+</dialog>
+
 <dialog id="code" aria-labelledby="code-title">
   <div class="dlghead"><h2 id="code-title" data-i18n="sim.code.title">Team code</h2><button type="button" class="dlgx" id="code-close" data-i18n="sim.custom.close">Close</button></div>
   <p class="hint" data-i18n="sim.code.hint"></p>
@@ -286,6 +355,7 @@
 <script src="units.js"></script>
 <script src="tutorial.js"></script>
 <script src="custom.js"></script>
+<script src="edit.js"></script>
 <script src="team-code.js"></script>
 <script src="parallel.js"></script>
 <script src="app.js"></script>

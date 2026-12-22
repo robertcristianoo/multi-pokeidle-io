@@ -139,22 +139,30 @@
     };
   }
 
-  // A stored custom entry is checked again before it is used (the session storage can be edited by hand).
-  function validEntry(e, species, passives) {
-    if (!e || e.source !== 'custom') return false;
-    if (!species.some((x) => x.id === e.especie)) return false;
+  // The range of every field of an entry (the game's limits; the level has a sanity cap). Returns the name of the first field
+  // out of range, or null. The editor and the stored entries use the same check, so they can never disagree.
+  function badField(e, species, passives) {
     const ints = (a, lo, hi, n) => Array.isArray(a) && a.length === n && a.every((v) => Number.isInteger(v) && v >= lo && v <= hi);
-    if (!Number.isInteger(e.nivel) || e.nivel < 1 || e.nivel > 200000) return false;
-    if (!Number.isInteger(e.potencia) || e.potencia < 1 || e.potencia > 5) return false;
-    if (typeof e.qualidade !== 'number' || !(e.qualidade >= 0.8 && e.qualidade <= 1.8)) return false;
-    if (!ints(e.ivs, 1, 32, 6) || !ints(e.refino, 0, 9999, 6)) return false;
-    if (e.zmove !== null && !TYPES.includes(e.zmove)) return false;
-    if (typeof e.shiny !== 'boolean' || typeof e.fisico !== 'boolean' || typeof e.zInicial !== 'boolean') return false;
-    if (e.passiva !== null && !(passives || []).includes(e.passiva)) return false;
-    return ['match', 'mismatch', 'unchecked'].includes(e.check);
+    if (!e || !species.some((x) => x.id === e.especie)) return 'especie';
+    if (!Number.isInteger(e.nivel) || e.nivel < 1 || e.nivel > 200000) return 'nivel';
+    if (!Number.isInteger(e.potencia) || e.potencia < 1 || e.potencia > 5) return 'potencia';
+    if (typeof e.qualidade !== 'number' || !(e.qualidade >= 0.8 && e.qualidade <= 1.8)) return 'qualidade';
+    if (!ints(e.ivs, 1, 32, 6)) return 'ivs';
+    if (!ints(e.refino, 0, 9999, 6)) return 'refino';
+    if (e.zmove !== null && !TYPES.includes(e.zmove)) return 'zmove';
+    if (typeof e.shiny !== 'boolean') return 'shiny';
+    if (typeof e.fisico !== 'boolean') return 'fisico';
+    if (typeof e.zInicial !== 'boolean') return 'zInicial';
+    if (e.passiva !== null && !(passives || []).includes(e.passiva)) return 'passiva';
+    return null;
   }
 
-  const api = { parseFicha, validEntry, MAX_LENGTH, TYPES, KEYS };
+  // A stored custom entry is checked again before it is used (the session storage can be edited by hand).
+  function validEntry(e, species, passives) {
+    return !!e && e.source === 'custom' && badField(e, species, passives) === null && ['match', 'mismatch', 'unchecked'].includes(e.check);
+  }
+
+  const api = { parseFicha, validEntry, badField, MAX_LENGTH, TYPES, KEYS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SimCustom = api;
 })(typeof window !== 'undefined' ? window : globalThis);
