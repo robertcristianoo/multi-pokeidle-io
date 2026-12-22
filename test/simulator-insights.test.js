@@ -12,16 +12,25 @@ const PT = AREA['pt-BR'];
 
 // strong enough that the squares decide the fight (checked in the engine: the back row loses, the automatic squares win)
 const rival = (id, level, zmove) => ({ especie: id, nivel: level, shiny: true, potencia: 4, qualidade: 1.8, ivs: [28, 28, 28, 28, 28, 28], refino: [0, 0, 0, 0, 0, 0], nota: null, zmove, fisico: false, aoe: false, estimado: true });
-const RIVAL = { posicao: 1, nick: 'Rival', pontos: 9000, time: [rival(3009, 2400, 'WATER'), rival(3006, 2400, 'FIRE'), rival(395, 2400, 'WATER')] };
+// the team of the test is level 100, so the rivals are scaled to it: the Rival is a shiny P4 team that beats it in most positions but not all, and the others are weaker
+const RIVAL = { posicao: 1, nick: 'Rival', pontos: 9000, time: [rival(3009, 60, 'WATER'), rival(3006, 60, 'FIRE'), rival(395, 60, 'WATER')] };
 
 // 24 more teams, weaker than the Rival, so a range of 25 has blocks of ten positions
-const PLAYERS = [RIVAL, ...Array.from({ length: 24 }, (_, i) => ({ posicao: i + 2, nick: `Other${i + 2}`, pontos: 8000 - i, time: [rival(3009, 600 + 10 * i, 'WATER'), rival(395, 600, 'WATER')] }))];
+const PLAYERS = [RIVAL, ...Array.from({ length: 24 }, (_, i) => ({ posicao: i + 2, nick: `Other${i + 2}`, pontos: 8000 - i, time: [rival(3009, 14 + Math.floor(i / 3), 'WATER'), rival(395, 14, 'WATER')] }))];
 
 async function fakeTracker(url) {
   const route = new URL(url).pathname.split('/').pop();
   const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
   if (route === 'partidas') return ok({ partidas: [{ em: '2026-12-19T00:00:00Z' }] });
-  if (route === 'partida') return ok({ eu: { pks: [{ id: 3006, nivel: 900, shiny: 0, hp: 150000 }, { id: 3009, nivel: 900, shiny: 0, hp: 150000 }, { id: 395, nivel: 700, shiny: 0, hp: 110000 }] } });
+  // the match log shows a Z-Move for each slot, as a real match does; without it the team would have none, and its fights run much longer
+  if (route === 'partida') {
+    return ok({
+      // a level 100 team: the fights of the test are short, and the search ends well inside its wait
+      eu: { pks: [{ id: 3006, nivel: 100, shiny: 0, hp: 44000 }, { id: 3009, nivel: 100, shiny: 0, hp: 44000 }, { id: 395, nivel: 100, shiny: 0, hp: 44000 }] },
+      tabelaGolpes: [{ nome: 'Z-Move FIRE', tipo: 'FIRE' }, { nome: 'Z-Move WATER', tipo: 'WATER' }],
+      golpes: [[1000, 0, 0, 1, 0, 5000, 1, 100], [2000, 0, 1, 1, 1, 5000, 1, 100], [3000, 0, 2, 1, 1, 5000, 1, 100]],
+    });
+  }
   throw new Error(`the test has no answer for ${url}`);
 }
 
