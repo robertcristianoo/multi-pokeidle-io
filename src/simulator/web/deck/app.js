@@ -34,6 +34,16 @@
     return img;
   }
   const nameOf = (entry) => U.SPECIES.get(entry.especie)?.n || String(entry.especie);
+  // the name as the game writes it on its cards: a sparkle and "Shiny" for a shiny, and the total refine as "+N"
+  function fullName(entry) {
+    const refine = (entry.refino || []).reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
+    return (entry.shiny ? '✨ ' + t('sim.ui.shiny') + ' ' : '') + nameOf(entry) + (refine > 0 ? ' +' + refine : '');
+  }
+  // attack range in squares, from the base stats: 1 is melee, 2 to 4 is ranged
+  function rangeOf(entry) {
+    const sp = U.SPECIES.get(entry.especie);
+    return sp && window.PokeIdleTabuleiro ? window.PokeIdleTabuleiro.alcance(sp.b) : 0;
+  }
 
   // ---------- teams ----------
   function autoPlace(team) {
@@ -120,13 +130,18 @@
     if (e.source === 'custom') card.classList.add('custom');
     card.append(sprite(e, 'pkimg'));
     const info = el('div', 'pkinfo');
-    info.append(el('div', 'pkname', nameOf(e)));
+    info.append(el('div', 'pkname', fullName(e)));
     const types = el('div', 'pktypes');
     for (const id of U.SPECIES.get(e.especie)?.t || []) types.append(typeChip(id));
     if (types.children.length) info.append(types);
     const meta = el('div', 'pkmeta');
     meta.append(el('span', '', `P${e.potencia}`), el('span', '', `Q ${e.qualidade.toFixed(3)}`));
-    if (e.shiny) meta.append(el('span', 'shiny', '✦'));
+    const range = rangeOf(e);
+    if (range) {
+      const chip = el('span', 'rng', range === 1 ? t('sim.ui.melee') : t('sim.ui.ranged', { n: range }));
+      chip.title = range === 1 ? t('sim.ui.melee.tip') : t('sim.ui.ranged.tip', { n: range });
+      meta.append(chip);
+    }
     if (e.source === 'custom') {
       // an edited Pokémon says it was changed in this page; one entered from a pasted sheet says so
       const edited = E.isEdited(e);
@@ -135,8 +150,8 @@
       meta.append(ct);
     }
     info.append(meta);
-    const chip = passiveChip(e);
-    if (chip) info.append(chip);
+    const passive = passiveChip(e);
+    if (passive) info.append(passive);
     card.append(info);
     const lvl = el('div', 'pklvl', nf.format(e.nivel));
     lvl.title = t('sim.ui.level', { n: nf.format(e.nivel) });
@@ -786,7 +801,7 @@
     $('#cnt-opp').textContent = S.mode === 'one' && S.opp ? S.opp.entries.length : 0;
     const selTeam = S.sel ? sideTeam(S.sel.side) : null;
     const selEntry = selTeam && selTeam.entries[S.sel.idx];
-    $('#sel-name').textContent = selEntry ? nameOf(selEntry) : t('sim.ui.sel.none');
+    $('#sel-name').textContent = selEntry ? fullName(selEntry) : t('sim.ui.sel.none');
     const board = $('#board');
     board.replaceChildren();
     const [c0, c1] = T.colunas;
@@ -804,7 +819,7 @@
         if (idx >= 0) {
           btn.append(sprite(team.entries[idx], 'cellimg'));
           const pas = passiveOfEntry(team.entries[idx]);
-          btn.title = pas ? `${nameOf(team.entries[idx])} · ${pas.name}` : nameOf(team.entries[idx]);
+          btn.title = pas ? `${fullName(team.entries[idx])} · ${pas.name}` : fullName(team.entries[idx]);
           if (S.sel && S.sel.side === side && S.sel.idx === idx) btn.classList.add('sel');
         }
         btn.onclick = () => onCell(side, casa, idx);
@@ -955,7 +970,7 @@
     for (const b of $('#precision').children) {
       const n = Number(b.dataset.n);
       const fights = range ? (RANGE_FIGHTS[n] || 100) * Math.max(teams, 1) : n;
-      b.querySelector('.pn').textContent = range ? t('sim.ui.p.perTeam', { n: RANGE_FIGHTS[n] || 100 }) : t('sim.ui.p.fights', { n: nf.format(n) });
+      b.querySelector('.pn').textContent = range ? t('sim.ui.p.perTeam', { n: RANGE_FIGHTS[n] || 100 }) : t(n <= window.SimParallel.EARLY_MAX_N ? 'sim.ui.p.fightsUpTo' : 'sim.ui.p.fights', { n: nf.format(n) });
       b.querySelector('.pm').textContent = range ? (teams ? t('sim.ui.p.total', { n: nf.format(fights) }) : '') : t('sim.ui.p.margin', { m: (Math.round(MARGIN(n) * 10) / 10).toFixed(1) });
       b.querySelector('.pt').textContent = perFight ? t('sim.ui.p.time', { s: Math.max(1, Math.round(perFight * fights)) }) : '';
     }
@@ -1040,23 +1055,36 @@
     $('#progress').hidden = false;
     $('#progress i').style.width = '0%';
     $('#sim-msg').textContent = '';
-    const worker = new Worker('../js/luta-worker.js');
-    S.worker = worker;
-    worker.onerror = () => { stop(); $('#sim-msg').textContent = t('sim.ui.simError'); };
-    worker.onmessage = (ev) => {
-      const m = ev.data || {};
-      if (m.id !== id) return;
-      if (m.t === 'progresso') $('#progress i').style.width = `${Math.round((100 * m.feitas) / m.total)}%`;
-      else if (m.t === 'fim') { stop(); saveSpeed('one', startedAt, m.resultados[0].lutas); showResult(m.resultados[0], mine, opp); }
-    };
-    worker.postMessage({ t: 'simular', id, n: S.n, confrontos: [{ rotulo: 'duel', a, b }] });
+    // the fights of this matchup are shared by several workers, in rounds that stop early once the margin of the precision is reached
+    const pool = [];
+    S.pool = pool;
+    const fail = () => { if (S.pool === pool) { stop(); $('#sim-msg').textContent = t('sim.ui.simError'); } };
+    window.SimParallel.run({
+      plan: window.SimParallel.plan(S.n),
+      cores: (navigator.hardwareConcurrency || 2) - 1,
+      pool,
+      sid: id,
+      a,
+      b,
+      spawn: () => {
+        const worker = new Worker('../js/luta-worker.js');
+        worker.onerror = fail;
+        return worker;
+      },
+      onProgress: (f) => { if (S.pool === pool) $('#progress i').style.width = `${Math.round(f * 100)}%`; },
+    }).then((out) => {
+      if (S.pool !== pool) return;
+      stop();
+      saveSpeed('one', startedAt, out.result.lutas);
+      showResult(out.result, mine, opp);
+    }).catch(fail);
   }
 
   function showResult(r, mine, opp) {
     const p = r.vitoriasA / r.lutas;
     S.lastWin = { mine, opp, p, casas: mine.casas.join() };
     const pct = Math.round(p * 1000) / 10;
-    const margin = 196 * Math.sqrt((p * (1 - p)) / r.lutas);
+    const margin = window.SimParallel.wilson(r.vitoriasA, r.lutas).half;
     setOut(false);
     S.lastRun = { kind: 'one', r };
     $('#win-pct').textContent = pct.toFixed(1);
@@ -1074,7 +1102,7 @@
       const row = el('div', 'stat');
       row.append(sprite(e, 'pkimg small'));
       const info = el('div', 'statinfo');
-      info.append(el('b', '', nameOf(e)));
+      info.append(el('b', '', fullName(e)));
       const nums = el('div', 'nums');
       nums.append(el('span', '', `${t('sim.ui.dmg')} ${compact.format(st.dano)}`), el('span', '', `${t('sim.ui.kos')} ${st.abates.toFixed(1)}`), el('span', '', `${t('sim.ui.fall')} ${Math.round(st.caiu * 100)}%`));
       info.append(nums);
@@ -1214,7 +1242,7 @@
       const row = el('div', 'stat');
       row.append(sprite(e, 'pkimg small'));
       const info = el('div', 'statinfo');
-      info.append(el('b', '', nameOf(e)));
+      info.append(el('b', '', fullName(e)));
       const nums = el('div', 'nums');
       nums.append(el('span', '', `${t('sim.ui.dmg')} ${compact.format(avg((s) => s.dano))}`), el('span', '', `${t('sim.ui.kos')} ${avg((s) => s.abates).toFixed(1)}`), el('span', '', `${t('sim.ui.fall')} ${Math.round(avg((s) => s.caiu) * 100)}%`));
       info.append(nums);
@@ -1467,7 +1495,7 @@
         if (k < 0) { g.append(el('span', 'mt gone')); continue; }
         const c = el('span', 'mt' + (f === 0 ? ' front' : ''));
         const e = byCell.get(k);
-        if (e) { c.classList.add('has'); c.append(sprite(e, 'mtimg')); c.title = nameOf(e); }
+        if (e) { c.classList.add('has'); c.append(sprite(e, 'mtimg')); c.title = fullName(e); }
         g.append(c);
       }
     }

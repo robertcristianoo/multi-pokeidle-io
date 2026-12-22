@@ -58,7 +58,7 @@ button.wide { width: 100%; padding: 9px 12px; font-size: 14px; }
 .nosprite { display: inline-flex; align-items: center; justify-content: center; background: var(--field); border-radius: 6px; color: var(--muted); font-weight: 700; }
 .pkname { font-weight: 600; }
 .pkmeta, .nums { display: flex; gap: 10px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
-.shiny { color: var(--warn); }
+.rng { padding: 0 7px; border: 1px solid rgba(163, 92, 255, 0.4); border-radius: 999px; color: var(--violet); white-space: nowrap; }
 
 .combo { position: relative; }
 #opp-list { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px; list-style: none; background: #17171e; border: 1px solid var(--violet); border-radius: 8px; max-height: 300px; overflow: auto; box-shadow: 0 6px 22px #000c; }
@@ -94,8 +94,9 @@ button.wide { width: 100%; padding: 9px 12px; font-size: 14px; }
 .track i.good { background: var(--green); } .track i.mid { background: var(--warn); } .track i.bad { background: var(--bad); }
 .stats { display: grid; gap: 6px; }
 .statinfo { min-width: 0; }
-.foot { margin-top: 14px; color: #6b6b78; font-size: 11px; text-align: center; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.foot { margin-top: 14px; color: #6b6b78; font-size: 11px; text-align: center; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
 .foot b { color: var(--text); font-weight: 700; }
+.foot a { color: inherit; }
 .brandlogo { width: 18px; height: 18px; border-radius: 4px; }
 
 .topright { display: flex; align-items: center; gap: 8px; }
