@@ -25,7 +25,6 @@
     <li><button type="button" class="st" id="st-3"><b>3</b><span><small data-i18n="sim.ui.result">Result</small><em></em></span></button></li>
   </ol>
   <div class="topright">
-    <span class="pill" id="data-at" hidden></span>
     <div class="langs" id="langs" role="group" data-i18n-title="sim.ui.lang">
       <button type="button" class="flag" data-lang="en" title="English" aria-label="English"><svg viewBox="0 0 24 16" width="24" height="16" aria-hidden="true"><rect width="24" height="16" fill="#fff"/><g fill="#b22234"><rect width="24" height="1.23"/><rect y="2.46" width="24" height="1.23"/><rect y="4.92" width="24" height="1.23"/><rect y="7.38" width="24" height="1.23"/><rect y="9.85" width="24" height="1.23"/><rect y="12.3" width="24" height="1.23"/><rect y="14.77" width="24" height="1.23"/></g><rect width="10.5" height="8.6" fill="#3c3b6e"/></svg></button>
       <button type="button" class="flag" data-lang="pt-BR" title="Português" aria-label="Português"><svg viewBox="0 0 24 16" width="24" height="16" aria-hidden="true"><rect width="24" height="16" fill="#229e45"/><polygon points="12,1.6 22,8 12,14.4 2,8" fill="#f8d90f"/><circle cx="12" cy="8" r="3.6" fill="#2a3d8f"/></svg></button>
@@ -179,6 +178,7 @@
       <button type="button" data-mode="one" class="on" data-i18n="sim.ui.mode.one">One opponent</button>
       <button type="button" data-mode="range" data-i18n="sim.ui.mode.range">Ranking range</button>
     </div>
+    <p class="datainfo" id="data-info" hidden></p>
     <div id="range-box" hidden>
       <div class="row">
         <label class="label" for="r-from" data-i18n="sim.ui.range.from">From #</label>
@@ -263,6 +263,7 @@
       <fieldset>
         <legend data-i18n="sim.edit.gPower">Level, potency and quality</legend>
         <div class="editfields">
+          <label id="edit-form-row" class="wide" hidden><span data-i18n="sim.edit.form">Form</span><select id="edit-form"></select></label>
           <label><span data-i18n="sim.edit.level">Level</span><input id="edit-level" type="text" inputmode="numeric" autocomplete="off"></label>
           <label><span data-i18n="sim.edit.potency">Potency</span><select id="edit-potency"></select></label>
           <label><span data-i18n="sim.edit.quality">Quality (0.8 to 1.8)</span><input id="edit-quality" type="text" inputmode="decimal" autocomplete="off"></label>
@@ -356,6 +357,7 @@
 <script src="tutorial.js"></script>
 <script src="custom.js"></script>
 <script src="edit.js"></script>
+<script src="refresh.js"></script>
 <script src="team-code.js"></script>
 <script src="parallel.js"></script>
 <script src="app.js"></script>

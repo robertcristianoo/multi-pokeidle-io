@@ -80,11 +80,19 @@ function statsOf(catalog, entry) {
 const PAGE_SIZE = 100; // the tracker answers at most 100 ladder rows per request, whatever `limite` asks for (measured)
 const DEFAULT_LIMIT = 2000; // players read by default: the top 2000 of the ladder (the ladder has about 24,000 players)
 const MAX_LIMIT = 2000;
-// At most two requests per second to the tracker: one request every 500 ms, shared by all the workers of a reading.
-const MIN_GAP_MS = 500;
-// Worst case for 2000 players: 20 ladder pages, 2000 latest matches, 2000 second matches (only when a Z-Move is unknown) = 6,020 requests,
-// about 50 minutes at two per second. The run starts no new request after 60 minutes, which leaves room for the pauses.
+// At most four requests per second to the tracker: one request every 250 ms, shared by all the workers of a reading.
+const MIN_GAP_MS = 250;
+// Worst case for 2000 players: 20 ladder pages, 2000 match lists, 2000 latest matches and 2000 second matches (only when a Z-Move is
+// unknown) = 8,020 requests, about 33 minutes at four per second. The run starts no new request after 60 minutes, which leaves room for
+// the pauses the tracker may ask for.
 const MAX_RUN_MS = 60 * 60 * 1000; // a reading starts no new request after this long, and keeps what it has
+// Incremental reading: a player whose ladder points have not changed since the previous reading has played no new ranked match, so
+// their team is carried over instead of being read again. Raise READING_VERSION whenever the estimate of a team changes, so a new
+// version never reuses teams estimated by the old one. A carried team older than REUSE_MAX_AGE_MS is read again, at most
+// AGE_REFRESH_MAX players per reading (the oldest first), so the refreshes spread over many readings instead of all coming due at once.
+const READING_VERSION = 1;
+const REUSE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const AGE_REFRESH_MAX = 300;
 const RETRY_DELAY_MS = 2000;
 const MAX_DELAY_MS = 60000;
 
@@ -191,11 +199,24 @@ async function collectPlayer({ fetchFn = fetch, catalog, nick, signal, policy })
   return team.length ? team : null;
 }
 
+// The previous reading as a nick → player map, or an empty map when it cannot be reused: a different version, another season (the
+// points restart) or a different source. A reading made before versions existed counts as version 1.
+function reusablePlayers(previous, season) {
+  const map = new Map();
+  if (!previous || !Array.isArray(previous.jogadores) || previous.fonte !== 'tracker') return map;
+  if ((previous.versao ?? 1) !== READING_VERSION || String(previous.semana || '') !== season) return map;
+  for (const p of previous.jogadores) {
+    if (p && p.nick && Array.isArray(p.time) && p.time.length) map.set(String(p.nick), { ...p, lidoEm: p.lidoEm || previous.lidoEm });
+  }
+  return map;
+}
+
 // Reads the season ladder in pages of PAGE_SIZE until `limit` players, then the team of each one in the latest match.
+// With `previous` (an earlier reading), a player whose points are unchanged keeps the team read before (see READING_VERSION).
 // Requests run `concurrency` at a time. A player whose request keeps failing is skipped, so one bad answer never stops the
 // reading. When the tracker keeps answering HTTP 429, or the run passes `maxMs`, the reading stops early and is marked
 // `parcial` with its `motivo`, keeping the players already read.
-async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, concurrency = 3, retries = 3, maxMs = MAX_RUN_MS, gapMs = MIN_GAP_MS, sleep = realSleep, clock = () => Date.now(), signal, onProgress = () => {}, now = () => new Date() } = {}) {
+async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, concurrency = 3, retries = 3, maxMs = MAX_RUN_MS, gapMs = MIN_GAP_MS, sleep = realSleep, clock = () => Date.now(), signal, onProgress = () => {}, now = () => new Date(), previous = null } = {}) {
   const policy = newPolicy({ retries, sleep, clock, gapMs });
   const ctx = { fetchFn, signal, policy };
   const stop = { reason: null };
@@ -219,19 +240,40 @@ async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, con
   }
 
   const players = new Array(rows.length).fill(null);
+  const carried = reusablePlayers(previous, season);
+  const rowOf = (row, i, team, lidoEm) => ({ posicao: Number(row.posicao) || i + 1, nick: String(row.nick), tier: String(row.tierId || row.rotulo || ''), pontos: Number(row.pontos) || 0, time: team, lidoEm });
+  // Players with unchanged points keep their team, except the oldest ones past the age limit, which are read again.
+  const reused = [];
+  rows.forEach((row, i) => {
+    const old = carried.get(String(row.nick));
+    if (old && Number(old.pontos) === Number(row.pontos)) reused.push({ i, old, age: now().getTime() - (Date.parse(old.lidoEm) || 0) });
+  });
+  const expired = reused.filter((r) => r.age >= REUSE_MAX_AGE_MS).sort((a, b) => b.age - a.age).slice(0, AGE_REFRESH_MAX);
+  const refresh = new Set(expired.map((r) => r.i));
+  let kept = 0;
+  for (const r of reused) {
+    if (refresh.has(r.i)) continue;
+    players[r.i] = rowOf(rows[r.i], r.i, r.old.time, r.old.lidoEm);
+    kept++;
+  }
+  const todo = rows.map((_, i) => i).filter((i) => !players[i]);
   let next = 0;
-  let done = 0;
+  let done = kept;
+  let read = 0;
   async function worker() {
-    while (next < rows.length && !stop.reason) {
+    while (next < todo.length && !stop.reason) {
       if (clock() > deadline) {
         stop.reason = 'time';
         break;
       }
-      const i = next++;
+      const i = todo[next++];
       const row = rows[i];
       try {
         const team = await collectPlayer({ ...ctx, catalog, nick: row.nick });
-        if (team) players[i] = { posicao: Number(row.posicao) || i + 1, nick: String(row.nick), tier: String(row.tierId || row.rotulo || ''), pontos: Number(row.pontos) || 0, time: team };
+        if (team) {
+          players[i] = rowOf(row, i, team, now().toISOString());
+          read++;
+        }
       } catch (err) {
         if (signal && signal.aborted) throw err;
         if (err.throttled) {
@@ -243,9 +285,19 @@ async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, con
     }
   }
   await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
-  const out = { lidoEm: now().toISOString(), mes: season.slice(0, 7), semana: season, fonte: 'tracker', jogadores: players.filter(Boolean) };
+  // A player the reading could not refresh (a failed request, or the run stopped early) keeps the earlier team rather than vanishing.
+  let stale = 0;
+  rows.forEach((row, i) => {
+    const old = carried.get(String(row.nick));
+    if (!players[i] && old) {
+      players[i] = rowOf(row, i, old.time, old.lidoEm);
+      stale++;
+    }
+  });
+  const out = { lidoEm: now().toISOString(), versao: READING_VERSION, mes: season.slice(0, 7), semana: season, fonte: 'tracker', lidos: read, reaproveitados: kept, jogadores: players.filter(Boolean) };
+  if (stale) out.desatualizados = stale;
   if (stop.reason) Object.assign(out, { parcial: true, motivo: stop.reason });
   return out;
 }
 
-module.exports = { API, DEFAULT_LIMIT, MAX_LIMIT, MIN_GAP_MS, battleLevel, realLevelOf, loadCatalog, estimateEntry, statsOf, zMovesOf, collectPlayer, collectTop, KEYS };
+module.exports = { API, DEFAULT_LIMIT, MAX_LIMIT, MIN_GAP_MS, READING_VERSION, REUSE_MAX_AGE_MS, AGE_REFRESH_MAX, battleLevel, realLevelOf, loadCatalog, estimateEntry, statsOf, zMovesOf, collectPlayer, collectTop, KEYS };

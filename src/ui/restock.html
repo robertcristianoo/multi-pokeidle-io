@@ -75,6 +75,14 @@
   </fieldset>
 
   <fieldset>
+    <legend data-i18n="restock.eggs">Ovos</legend>
+    <div class="linha"><span class="rot" data-i18n="restock.type">Tipo</span><select id="eggsId"><option value="70091">Mystery Egg P2</option><option value="70092">Mystery Egg P3</option><option value="70093">Mystery Egg P4</option></select><span id="estEggs" class="est">—</span></div>
+    <div class="linha"><span class="rot" data-i18n="restock.eggsKeep">Manter na bolsa</span><input id="eggsKeep" type="number" min="1" max="100" step="1"></div>
+    <div class="linha"><label><input id="eggsOn" type="checkbox"> <span data-i18n="restock.eggsOn">repor ovos</span></label></div>
+    <div class="dica" data-i18n="restock.eggsNote"></div>
+  </fieldset>
+
+  <fieldset>
     <legend data-i18n="restock.gold">Ouro</legend>
     <div class="linha"><span class="rot" data-i18n="restock.goldFloor">Ouro mínimo</span><input id="goldFloor" type="number" min="0" step="1000"></div>
     <div class="dica" data-i18n="restock.goldNote">Nunca compra a ponto de o ouro ficar abaixo disto. Se o ouro não alcança o item prioritário (poções, depois revives, depois bolas), nenhum tipo de menor prioridade é comprado.</div>
@@ -134,6 +142,9 @@
     $('potionsOn').checked = !!cfg.potions.on;
     $('potionsBelow').value = cfg.potions.below;
     $('potionsKeep').value = cfg.potions.keep;
+    $('eggsOn').checked = !!cfg.eggs.on;
+    $('eggsId').value = String(cfg.eggs.id);
+    $('eggsKeep').value = cfg.eggs.keep;
     $('goldFloor').value = cfg.goldFloor;
     opcoes($('ballsId'), FALLBACK_BALLS, cfg.balls.id);
     opcoes($('potionsId'), POTIONS(), cfg.potions.id);
@@ -145,6 +156,7 @@
       balls: { on: $('ballsOn').checked, id: Number($('ballsId').value), below: n('ballsBelow'), keep: n('ballsKeep') },
       revives: { on: $('revivesOn').checked, below: n('revivesBelow'), keep: n('revivesKeep') },
       potions: { on: $('potionsOn').checked, id: Number($('potionsId').value), below: n('potionsBelow'), keep: n('potionsKeep') },
+      eggs: { on: $('eggsOn').checked, id: Number($('eggsId').value), keep: n('eggsKeep') },
       goldFloor: n('goldFloor'),
     };
   }
@@ -187,6 +199,8 @@
       if (s.potions.length) opcoes($('potionsId'), [{ id: 0, name: t('restock.bestValue') }, ...s.potions.map((p) => ({ id: p.id, name: p.name }))], d.cfg.potions.id);
       else opcoes($('potionsId'), POTIONS(), d.cfg.potions.id);
     }
+    const egg = s?.eggs?.find((x) => x.id === Number($('eggsId').value));
+    $('estEggs').textContent = egg ? `${t('restock.stock', { n: fmt(egg.have) })} · ${t('restock.eggPrice', { price: fmt(egg.price) })}` : '—';
     const log = $('log');
     // Histórico gravado no app (sobrevive ao fechar o app e a novas versões); a data aparece nas linhas de outros dias
     const hoje = new Date().toDateString();

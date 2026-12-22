@@ -414,6 +414,12 @@ function loadExtensions() {
   } catch (err) {
     console.error('falha ao carregar a auto-reposição:', err);
   }
+  // Auto-incubator (🥚), on by default: also separate, for the same reason
+  try {
+    exts.push(require('./incubator')({ getSlots: () => slots, sendLog }));
+  } catch (err) {
+    console.error('failed to load the auto-incubator:', err);
+  }
   // Market repricer (📉): also separate, so an error in it cannot bring down the other extensions
   try {
     exts.push(require('./repricer')({ getSlots: () => slots, sendLog, onProblem: (p) => notifierWatch?.problem(p) }));
