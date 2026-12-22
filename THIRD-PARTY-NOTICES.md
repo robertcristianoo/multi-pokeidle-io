@@ -7,10 +7,9 @@ part of the app and it is published next to the web page of the simulator (`THIR
 ## briaoAle: PvP simulator code (`src/simulator/web/`)
 
 The PvP simulator (battle engine, board, species catalog, opponent data and interface) was written by **briaoAle** and is
-included with the author's knowledge and permission. Source: <https://github.com/briaoAle/tools>, taken from the commit
-that precedes `27ebfd2` ("Simulador sai do site"), which is `6aa8ceb` of 17 December 2026. It is kept as published, apart
-from removing the site navigation and the changelog and donation scripts of the original website. It is distributed under
-the MIT License:
+used under the MIT License. Source: <https://github.com/briaoAle/tools>, taken from the commit `6aa8ceb` of 17 December
+2026, which precedes `27ebfd2` ("Simulador sai do site"). It is kept as published, apart from removing the site navigation
+and the changelog and donation scripts of the original website. The MIT License text of that code follows:
 
 ```
 MIT License
