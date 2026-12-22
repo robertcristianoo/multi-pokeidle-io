@@ -93,6 +93,13 @@ app.whenReady().then(async () => {
     check((await run('document.getElementById("edit-ref-5").disabled && document.getElementById("edit-ref-5").value === "0"')) === true, 'the Speed refine is locked at 0, as the game does not refine Speed');
     check((await run('document.getElementById("edit-add-stat").options.length')) === 5, 'the refine can be added to five stats, not to Speed');
     check((await run('document.getElementById("edit-passive") === null')) === true, 'the editor has no passive field, because the passive follows the species');
+    // the form: the card is a Mega Charizard Y, so the editor offers Charizard and both Megas, and changing it changes name and stats
+    check((await run('(() => { const r = document.getElementById("edit-form-row"); return !r.hidden && [...document.getElementById("edit-form").options].map((o) => o.value).join(",") === "6,3006,9006" && document.getElementById("edit-form").value === "3006"; })()')) === true, 'the editor offers the base and the Megas of the species, on the current one');
+    const diffsBefore = JSON.stringify(await rowDiffs());
+    await setVal('edit-form', '6');
+    check(await waitFor(async () => (await text('edit-name')) === 'Charizard' && (await rowDiffs())[3].startsWith('-'), 3000), 'picking the base form shows its name and lowers the SP.ATK of the Mega');
+    await setVal('edit-form', '3006');
+    check(await waitFor(async () => JSON.stringify(await rowDiffs()) === diffsBefore && (await text('edit-name')) === 'Mega Charizard Y', 3000), 'picking the first form again brings the name and every difference back to what they were');
 
     // 3. a value out of range or empty: the field is named and Apply is off
     await setVal('edit-quality', '2');
