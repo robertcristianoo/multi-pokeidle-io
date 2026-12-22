@@ -44,7 +44,7 @@ app.whenReady().then(async () => {
   const catalog = tracker.loadCatalog();
   const m = await match.collectMatch({ fetchFn: fakeTracker, catalog, nick: 'Amy', opponent: 'rival' });
   check(m && m.opp.nick === 'Rival' && m.em === '2026-12-19T00:00:00Z', 'the opponent named in the text picks that match, case apart');
-  check(m.mine.entries[0].zmove === 'ROCK' && m.opp.entries[0].zmove === 'WATER', 'each side keeps the Z-Move type it used in the fight (the first type when it used none)');
+  check(m.mine.entries[0].zmove === null && m.opp.entries[0].zmove === 'WATER', 'each side keeps the Z-Move type it used in the fight, and a Pokémon that used none stays unknown (null)');
   check((await match.collectMatch({ fetchFn: fakeTracker, catalog, nick: 'Amy' })).opp.nick === 'Other', 'with no opponent named the latest match is used');
   check((await match.collectMatch({ fetchFn: fakeTracker, catalog, nick: 'Ghost' })) === null, 'a player with no match gives nothing');
 

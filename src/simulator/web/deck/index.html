@@ -50,6 +50,7 @@
       <button type="submit" class="primary" id="mine-load" data-i18n="sim.ui.load">Load</button>
     </form>
     <div class="row"><button type="button" id="mine-read" hidden data-i18n="sim.ui.readExact">Read exact team</button></div>
+    <label class="autoread" id="auto-read-row" hidden><input type="checkbox" id="auto-read"> <span data-i18n="sim.ui.autoRead" data-i18n-title="sim.ui.autoRead.tip">Read teams in the background</span></label>
     <div class="merow" id="me-row" hidden>
       <small id="me-label" data-i18n="sim.ui.me">Myself</small>
       <div class="mechips" id="me-chips"></div>
@@ -180,16 +181,16 @@
     <div id="range-box" hidden>
       <div class="row">
         <label class="label" for="r-from" data-i18n="sim.ui.range.from">From #</label>
-        <input type="number" id="r-from" min="1" max="1000" value="1" inputmode="numeric">
+        <input type="number" id="r-from" min="1" value="1" inputmode="numeric">
         <label class="label" for="r-to" data-i18n="sim.ui.range.to">To #</label>
-        <input type="number" id="r-to" min="1" max="1000" value="100" inputmode="numeric">
+        <input type="number" id="r-to" min="1" value="100" inputmode="numeric">
       </div>
       <p class="hint" data-i18n="sim.ui.range.hint"></p>
       <p class="msg dim" id="r-count" role="status"></p>
     </div>
     <div id="one-box">
       <div class="combo">
-        <input type="text" id="opp-search" role="combobox" aria-expanded="false" aria-controls="opp-list" autocomplete="off" spellcheck="false" maxlength="30" data-i18n-placeholder="sim.ui.oppSearch">
+        <input type="text" id="opp-search" role="combobox" aria-expanded="false" aria-controls="opp-list" autocomplete="off" spellcheck="false" maxlength="30">
         <ul id="opp-list" role="listbox" hidden></ul>
       </div>
       <div class="oppbar" id="opp-bar" hidden>

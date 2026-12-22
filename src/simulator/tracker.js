@@ -40,10 +40,10 @@ function loadCatalog(webDir = path.join(__dirname, 'web')) {
 
 // One tracker Pokémon ({id, nivel, shiny, hp}) -> an entry for the simulator, or null when the species is unknown.
 // `hp` is the PvP hit points (combat HP x1.5) from the match detail.
-// `zTypes` is the set of Z-Move types the team used in that match (the tracker lists the moves of a team, not whose they are).
-// Ranked teams almost always carry a Z-Move on every Pokémon, so each one gets the type it shares with that list, else its first type;
-// it is the physical kind when its attack is higher than its special attack, which is how the game's own Z-Moves split.
-function estimateEntry(catalog, pk, { zTypes = null } = {}) {
+// `zmove` is the Z-Move type of this Pokémon in the match, read from the turn-by-turn log (see zMovesOf). It is null when the match
+// shows none: the Z-Move stays unknown instead of being guessed from the species. The physical kind is set when its attack is higher
+// than its special attack, which is how the game's own Z-Moves split.
+function estimateEntry(catalog, pk, { zmove = null } = {}) {
   const e = catalog.species.get(pk.id);
   if (!e || !(pk.nivel > 0) || !(pk.hp > 0)) return null;
   const nivel = realLevelOf(pk.nivel);
@@ -59,9 +59,7 @@ function estimateEntry(catalog, pk, { zTypes = null } = {}) {
     quality = Math.pow(k / POWER_MULT[i], 1 / 0.95);
   }
   quality = Math.round(Math.min(QUALITY_MAX, Math.max(QUALITY_MIN, quality)) * 1000) / 1000;
-  const entry = { especie: pk.id, nivel, shiny, potencia: power, qualidade: quality, ivs: KEYS.map(() => TYPICAL_IV), refino: KEYS.map(() => 0), nota: null, zmove: null, fisico: false, aoe: false, estimado: true };
-  const types = Array.isArray(e.t) ? e.t : [];
-  entry.zmove = (zTypes && types.find((x) => zTypes.has(x))) || types[0] || null;
+  const entry = { especie: pk.id, nivel, shiny, potencia: power, qualidade: quality, ivs: KEYS.map(() => TYPICAL_IV), refino: KEYS.map(() => 0), nota: null, zmove, fisico: false, aoe: false, estimado: true };
   const st = statsOf(catalog, entry);
   entry.fisico = !!st && st.atk > st.spAtk;
   return entry;
@@ -79,18 +77,31 @@ function statsOf(catalog, entry) {
 }
 
 // Limits of a reading. HTTP 429 and 5xx answers are retried after a wait that doubles from RETRY_DELAY_MS (or Retry-After).
-const PAGE_SIZE = 100; // the tracker answers at most this many ladder rows per request
-const DEFAULT_LIMIT = 1000; // players read by default: the top of the ladder
-const MAX_RUN_MS = 15 * 60 * 1000; // a reading starts no new request after this long, and keeps what it has
+const PAGE_SIZE = 100; // the tracker answers at most 100 ladder rows per request, whatever `limite` asks for (measured)
+const DEFAULT_LIMIT = 2000; // players read by default: the top 2000 of the ladder (the ladder has about 24,000 players)
+const MAX_LIMIT = 2000;
+// At most two requests per second to the tracker: one request every 500 ms, shared by all the workers of a reading.
+const MIN_GAP_MS = 500;
+// Worst case for 2000 players: 20 ladder pages, 2000 latest matches, 2000 second matches (only when a Z-Move is unknown) = 6,020 requests,
+// about 50 minutes at two per second. The run starts no new request after 60 minutes, which leaves room for the pauses.
+const MAX_RUN_MS = 60 * 60 * 1000; // a reading starts no new request after this long, and keeps what it has
 const RETRY_DELAY_MS = 2000;
 const MAX_DELAY_MS = 60000;
 
 const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Shared state of one reading: the retry count, the clock and sleep (injectable for tests), and the time until which
-// every request waits because the tracker asked for a pause.
-function newPolicy({ retries = 3, sleep = realSleep, clock = () => Date.now() } = {}) {
-  return { retries, sleep, clock, pausedUntil: 0 };
+// Shared state of one reading: the retry count, the clock and sleep (injectable for tests), the time until which every request
+// waits because the tracker asked for a pause, and the time the next request may leave (one request every gapMs at most).
+function newPolicy({ retries = 3, sleep = realSleep, clock = () => Date.now(), gapMs = MIN_GAP_MS } = {}) {
+  return { retries, sleep, clock, gapMs, pausedUntil: 0, nextAt: 0 };
+}
+
+// Reserves the moment of the next request. Workers call this in turn, so concurrent requests queue up instead of leaving together.
+function reserveSlot(policy) {
+  const now = policy.clock();
+  const at = Math.max(now, policy.pausedUntil, policy.nextAt);
+  policy.nextAt = at + policy.gapMs;
+  return at - now;
 }
 
 // Milliseconds to wait before the next try: the Retry-After header when the tracker sends one, else a doubling wait.
@@ -105,7 +116,7 @@ function retryDelay(r, attempt) {
 async function getJson(fetchFn, route, params, { signal, policy = newPolicy() } = {}) {
   const url = API + route + '?' + new URLSearchParams(params).toString();
   for (let attempt = 0; ; attempt++) {
-    const wait = policy.pausedUntil - policy.clock();
+    const wait = reserveSlot(policy);
     if (wait > 0) await policy.sleep(wait);
     const r = await fetchFn(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
     if (r.ok) {
@@ -124,14 +135,59 @@ async function getJson(fetchFn, route, params, { signal, policy = newPolicy() } 
   }
 }
 
-// The team a player used in the latest match, as estimated entries (null when the tracker has no match or no team of theirs).
+// The Z-Move type each team slot used in a match, from its turn-by-turn log. A hit of the player's own side (lado 0) whose move is
+// named "Z-Move <TYPE>" and whose attacker is that slot gives the slot's Z-Move. A slot with no such hit is absent from the map:
+// the match does not show its Z-Move, which is not the same as having none.
+function zMovesOf(detail) {
+  const moves = Array.isArray(detail.tabelaGolpes) ? detail.tabelaGolpes : [];
+  const zmoves = new Map();
+  for (const hit of Array.isArray(detail.golpes) ? detail.golpes : []) {
+    const [, side, slot, , move] = hit;
+    const m = moves[move];
+    if (side === 0 && m && !m.passiva && /^Z-Move /.test(String(m.nome)) && !zmoves.has(slot)) zmoves.set(slot, String(m.tipo).toUpperCase());
+  }
+  return zmoves;
+}
+
+// A match is valid when its turn-by-turn log has hits (older matches predate the log).
+const hasLog = (d) => !!d && Array.isArray(d.golpes) && d.golpes.length > 0;
+// The team a player used in their latest valid match, as estimated entries (null when the tracker has no match or no team of theirs).
+// A slot whose Z-Move the latest match does not show is read again from the match before it, but only when such a slot exists, and only
+// when that match has the same Pokémon in the same slot: a Pokémon that used no Z-Move stays unknown (null), never the first type.
+// At most MATCH_TRIES match details are read for a player, so a stretch of matches without a log is skipped.
+const MATCH_TRIES = 3;
 async function collectPlayer({ fetchFn = fetch, catalog, nick, signal, policy }) {
   const list = await getJson(fetchFn, 'partidas', { nick }, { signal, policy });
-  const latest = (Array.isArray(list.partidas) ? list.partidas : [])[0];
-  if (!latest || !latest.em) return null;
-  const detail = await getJson(fetchFn, 'partida', { nick, em: latest.em }, { signal, policy });
-  const zTypes = new Set((detail.eu && Array.isArray(detail.eu.golpes) ? detail.eu.golpes : []).filter((g) => g && /^Z-Move /.test(String(g.nome))).map((g) => String(g.tipo)));
-  const team = (detail.eu && Array.isArray(detail.eu.pks) ? detail.eu.pks : []).slice(0, 5).map((pk) => estimateEntry(catalog, pk, { zTypes })).filter(Boolean);
+  const matches = (Array.isArray(list.partidas) ? list.partidas : []).filter((m) => m && m.em);
+  let tries = 0;
+  let next = 0;
+  let fallback = null; // the latest match, when no valid one is found
+  const nextValid = async () => {
+    while (next < matches.length && tries < MATCH_TRIES) {
+      const d = await getJson(fetchFn, 'partida', { nick, em: matches[next++].em }, { signal, policy });
+      tries++;
+      if (hasLog(d)) return d;
+      fallback ??= d;
+    }
+    return null;
+  };
+  const first = (await nextValid()) || fallback;
+  if (!first || !first.eu || !Array.isArray(first.eu.pks)) return null;
+  const zmoves = zMovesOf(first);
+  const slots = first.eu.pks.slice(0, 5).map((pk, slot) => ({ slot, pk, entry: estimateEntry(catalog, pk, { zmove: zmoves.get(slot) ?? null }) }));
+  const unknown = slots.filter((s) => s.entry && !s.entry.zmove && hasLog(first));
+  if (unknown.length && hasLog(first)) {
+    const second = await nextValid();
+    if (second && second.eu && Array.isArray(second.eu.pks)) {
+      const zmoves2 = zMovesOf(second);
+      for (const s of unknown) {
+        const same = second.eu.pks[s.slot] && second.eu.pks[s.slot].id === s.pk.id;
+        const z = same ? zmoves2.get(s.slot) : undefined;
+        if (z) s.entry.zmove = z;
+      }
+    }
+  }
+  const team = slots.map((s) => s.entry).filter(Boolean);
   return team.length ? team : null;
 }
 
@@ -139,8 +195,8 @@ async function collectPlayer({ fetchFn = fetch, catalog, nick, signal, policy })
 // Requests run `concurrency` at a time. A player whose request keeps failing is skipped, so one bad answer never stops the
 // reading. When the tracker keeps answering HTTP 429, or the run passes `maxMs`, the reading stops early and is marked
 // `parcial` with its `motivo`, keeping the players already read.
-async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, concurrency = 3, retries = 3, maxMs = MAX_RUN_MS, sleep = realSleep, clock = () => Date.now(), signal, onProgress = () => {}, now = () => new Date() } = {}) {
-  const policy = newPolicy({ retries, sleep, clock });
+async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, concurrency = 3, retries = 3, maxMs = MAX_RUN_MS, gapMs = MIN_GAP_MS, sleep = realSleep, clock = () => Date.now(), signal, onProgress = () => {}, now = () => new Date() } = {}) {
+  const policy = newPolicy({ retries, sleep, clock, gapMs });
   const ctx = { fetchFn, signal, policy };
   const stop = { reason: null };
   const deadline = clock() + maxMs;
@@ -192,4 +248,4 @@ async function collectTop({ fetchFn = fetch, catalog, limit = DEFAULT_LIMIT, con
   return out;
 }
 
-module.exports = { API, DEFAULT_LIMIT, battleLevel, realLevelOf, loadCatalog, estimateEntry, statsOf, collectPlayer, collectTop, KEYS };
+module.exports = { API, DEFAULT_LIMIT, MAX_LIMIT, MIN_GAP_MS, battleLevel, realLevelOf, loadCatalog, estimateEntry, statsOf, zMovesOf, collectPlayer, collectTop, KEYS };

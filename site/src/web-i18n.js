@@ -14,7 +14,7 @@
     'sim.web.cafe.pasteCopied': 'Copy-and-paste code copied!',
     'sim.web.cafe.copyFail': 'Could not copy.',
     'sim.web.cafe.close': 'Close',
-    'sim.web.note': 'Web version: the teams are the tracker\'s estimates for the top 1000 of the Ranked ladder. Players outside the top 1000 are not available here. The <a href="https://github.com/robertcristianoo/multi-pokeidle-io/releases/latest" target="_blank" rel="noopener">deck</a> reads the exact teams from the game, which makes the result much more reliable.',
+    'sim.web.note': 'Web version: the teams are the tracker\'s estimates for the top {n} of the Ranked ladder. Players outside the top {n} are not available here. The <a href="https://github.com/robertcristianoo/multi-pokeidle-io/releases/latest" target="_blank" rel="noopener">deck</a> reads the exact teams from the game, which makes the result much more reliable.',
   },
   'pt-BR': {
     'sim.web.lang': 'Idioma',
@@ -28,7 +28,7 @@
     'sim.web.cafe.pasteCopied': 'Copia e cola copiado!',
     'sim.web.cafe.copyFail': 'Não foi possível copiar.',
     'sim.web.cafe.close': 'Fechar',
-    'sim.web.note': 'Versão web: os times são as estimativas do tracker para o top 1000 do Ranqueado. Jogadores fora do top 1000 não estão disponíveis aqui. O <a href="https://github.com/robertcristianoo/multi-pokeidle-io/releases/latest" target="_blank" rel="noopener">deck</a> lê os times exatos do jogo, o que deixa o resultado bem mais confiável.',
+    'sim.web.note': 'Versão web: os times são as estimativas do tracker para o top {n} do Ranqueado. Jogadores fora do top {n} não estão disponíveis aqui. O <a href="https://github.com/robertcristianoo/multi-pokeidle-io/releases/latest" target="_blank" rel="noopener">deck</a> lê os times exatos do jogo, o que deixa o resultado bem mais confiável.',
   },
   es: {
     'sim.web.lang': 'Idioma',
@@ -42,6 +42,6 @@
     'sim.web.cafe.pasteCopied': '¡Código copiado!',
     'sim.web.cafe.copyFail': 'No se pudo copiar.',
     'sim.web.cafe.close': 'Cerrar',
-    'sim.web.note': 'Versión web: los equipos son las estimaciones del tracker para el top 1000 del Ranked. Los jugadores fuera del top 1000 no están disponibles aquí. El <a href="https://github.com/robertcristianoo/multi-pokeidle-io/releases/latest" target="_blank" rel="noopener">deck</a> lee los equipos exactos del juego, lo que hace el resultado mucho más fiable.',
+    'sim.web.note': 'Versión web: los equipos son las estimaciones del tracker para el top {n} del Ranked. Los jugadores fuera del top {n} no están disponibles aquí. El <a href="https://github.com/robertcristianoo/multi-pokeidle-io/releases/latest" target="_blank" rel="noopener">deck</a> lee los equipos exactos del juego, lo que hace el resultado mucho más fiable.',
   },
 });

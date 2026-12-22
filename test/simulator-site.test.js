@@ -90,7 +90,7 @@ app.whenReady().then(async () => {
   check(await ev('window.sim.lookup("zzz-not-a-player").then((r) => !r.ok && r.error === "outside")'), 'a player outside the published reading is reported as outside the top 1000, not as unknown');
   check(await ev('window.sim.canReadExact === false'), 'the web bridge says it cannot read exact teams');
   await ev('document.getElementById("mine-nick").value = "zzz-not-a-player"; document.getElementById("mine-form").requestSubmit()');
-  check(await waitFor(() => ev('document.getElementById("mine-msg").textContent === t("sim.ui.outside") && t("sim.ui.outside") !== t("sim.ui.notFound")'), 4000), 'the page explains that only the top 1000 is available instead of saying the tracker has no match');
+  check(await waitFor(() => ev('fetch("adversarios.json").then((r) => r.json()).then((j) => document.getElementById("mine-msg").textContent === t("sim.ui.outside", { n: j.jogadores.length.toLocaleString(window.lang) }) && !/\{n\}/.test(document.getElementById("mine-msg").textContent))'), 4000), 'the page explains that only the top of the list is available instead of saying the tracker has no match');
   check(await ev('window.sim.lookup("").then((r) => !r.ok && r.error === "nick")'), 'an empty nick is rejected');
   const first = await ev('fetch("adversarios.json").then((r) => r.json()).then((j) => j.jogadores[0].nick)');
   check(await ev(`window.sim.lookup(${literal(first.toLowerCase())}).then((r) => r.ok && r.source === "estimated" && r.entries.length > 0 && r.nick === ${literal(first)})`), 'a player of the reading is found whatever the letter case');

@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld('sim', {
   cafe: () => ipcRenderer.invoke('sim:cafe'),
   setLang: (code) => ipcRenderer.invoke('sim:set-lang', String(code ?? '')),
   accounts: () => ipcRenderer.invoke('sim:accounts'),
+  settings: () => ipcRenderer.invoke('sim:settings'),
+  setSetting: (key, value) => ipcRenderer.invoke('sim:set-setting', String(key ?? ''), value),
 });

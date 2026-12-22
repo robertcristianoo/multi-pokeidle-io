@@ -57,6 +57,7 @@ function fromGamePokemon(catalog, raw) {
   const refObj = asObject(raw.refino);
   const tm = raw.tmElemental ?? raw.tm_elemental;
   return {
+    uid: num(raw.id), // the game's id of this Pokémon (its instance, not its species): kept with the saved team
     especie,
     nivel: Math.round(nivel),
     shiny: raw.shiny === true || raw.shiny === 1,
@@ -76,7 +77,38 @@ function fromProfile(catalog, team) {
   return (Array.isArray(team) ? team : []).slice(0, 5).map((p) => fromGamePokemon(catalog, p)).filter(Boolean);
 }
 
-const sameSpecies = (a, b) => a.length === b.length && [...a].sort((x, y) => x - y).every((v, i) => v === [...b].sort((x, y) => x - y)[i]);
+// The saved Pokémon for one tracker slot: the same species, and among several the same shiny flag and then the nearest level. The
+// level does not decide on its own: the profile and the tracker's latest match are read at different times, so either can be higher.
+// -1 when there is none.
+function pickSlot(pool, est) {
+  const level = battleLevel(est.nivel);
+  let best = -1;
+  for (let i = 0; i < pool.length; i++) {
+    const e = pool[i];
+    if (e.especie !== est.especie) continue;
+    if (best < 0) { best = i; continue; }
+    const b = pool[best];
+    const shinyGap = (e.shiny !== est.shiny) - (b.shiny !== est.shiny);
+    if (shinyGap < 0 || (shinyGap === 0 && Math.abs(level - battleLevel(e.nivel)) < Math.abs(level - battleLevel(b.nivel)))) best = i;
+  }
+  return best;
+}
+
+// Lays the saved Pokémon of a player over the tracker's team, one slot at a time: a slot with a saved Pokémon of its species becomes
+// exact, the others keep the tracker's estimate. So a team where one Pokémon was swapped keeps the four others exact.
+function mergeTeam(saved, estimated) {
+  const pool = saved.map((e) => ({ ...e }));
+  let matched = 0;
+  const time = estimated.map((est) => {
+    const i = pickSlot(pool, est);
+    if (i < 0) return est;
+    const exact = pool.splice(i, 1)[0];
+    matched++;
+    // the tracker level is the compressed one: it only replaces the saved level when they no longer agree
+    return battleLevel(exact.nivel) === battleLevel(est.nivel) ? exact : { ...exact, nivel: est.nivel };
+  });
+  return { time, matched };
+}
 
 function createProfileStore({ file, now = () => Date.now() }) {
   let data = null;
@@ -112,22 +144,16 @@ function createProfileStore({ file, now = () => Date.now() }) {
       fs.renameSync(tmp, file);
       dirty = false;
     },
-    // The tracker reading with the exact teams laid over it. A player with an exact team keeps it while the tracker shows the same
-    // species; the level follows the tracker. A different team keeps the tracker's estimate and is flagged `desatualizado`.
+    // The tracker reading with the exact teams laid over it, slot by slot (see mergeTeam). A player whose team is fully exact keeps
+    // the exact flag; a player with some slots out of date is flagged `desatualizado` and shows the estimate for those slots.
     merge(reading) {
       const jogadores = reading.jogadores.map((pl) => {
         const rec = this.get(pl.nick);
         if (!rec) return pl;
-        const trackerSpecies = pl.time.map((e) => e.especie);
-        if (!sameSpecies(trackerSpecies, rec.entries.map((e) => e.especie))) return { ...pl, desatualizado: true };
-        const pool = rec.entries.map((e) => ({ ...e }));
-        const time = pl.time.map((est) => {
-          const i = pool.findIndex((e) => e.especie === est.especie);
-          const exact = pool.splice(i, 1)[0];
-          // the tracker level is the compressed one: it only replaces the saved level when they no longer agree
-          return battleLevel(exact.nivel) === battleLevel(est.nivel) ? exact : { ...exact, nivel: est.nivel };
-        });
-        return { ...pl, time, exato: true, lidoExato: rec.at };
+        const { time, matched } = mergeTeam(rec.entries, pl.time);
+        const out = { ...pl, time, lidoExato: rec.at };
+        if (matched === pl.time.length) return { ...out, exato: true };
+        return matched ? { ...out, desatualizado: true } : { ...out, time: pl.time, desatualizado: true };
       });
       return { ...reading, jogadores };
     },
@@ -138,7 +164,37 @@ function createProfileStore({ file, now = () => Date.now() }) {
         .sort((a, b) => a.posicao - b.posicao)
         .map((pl) => pl.nick);
     },
+    // Saved teams worth reading again, by ladder position: out of date ones, and exact ones older than maxAgeMs. A team read less than
+    // cooldownMs ago is left alone, so a tracker that keeps showing an old team does not make the game be asked over and over.
+    refreshDue(merged, { maxAgeMs = 7 * 24 * 3600 * 1000, cooldownMs = 6 * 3600 * 1000 } = {}) {
+      return merged.jogadores
+        .filter((pl) => pl.lidoExato && now() - pl.lidoExato >= cooldownMs && (pl.desatualizado || now() - pl.lidoExato > maxAgeMs))
+        .sort((a, b) => a.posicao - b.posicao)
+        .map((pl) => pl.nick);
+    },
   };
 }
 
-module.exports = { fromGamePokemon, fromProfile, evenSplit, createProfileStore, realLevelOf };
+// Background reads of saved teams, through the reader the page uses (readExact): one profile at a time and at least gapMs apart, the
+// game's own pause (backoffMs) when it asks to slow down, and at most maxReads players per pass. A pass stops when no account is open.
+const REFRESH_GAP_MS = 10000;
+const REFRESH_BACKOFF_MS = 120000;
+async function runRefreshPass({ nicks, readExact, sleep, active = () => true, maxReads = 6, gapMs = REFRESH_GAP_MS, backoffMs = REFRESH_BACKOFF_MS }) {
+  let reads = 0;
+  for (const nick of nicks) {
+    if (reads >= maxReads) return { reads, stopped: 'limit' };
+    for (let tries = 0; tries < 3; tries++) {
+      if (!active()) return { reads, stopped: 'off' }; // the switch can be turned off at any time
+      const status = await readExact(nick);
+      if (status === 'offline') return { reads, stopped: 'offline' };
+      if (status === 'backoff') { await sleep(backoffMs); continue; }
+      if (status === 'wait') { await sleep(gapMs); continue; }
+      reads++; // 'ok' or 'timeout': the game was asked for this player
+      await sleep(gapMs);
+      break;
+    }
+  }
+  return { reads, stopped: 'done' };
+}
+
+module.exports = { fromGamePokemon, fromProfile, evenSplit, mergeTeam, createProfileStore, runRefreshPass, REFRESH_GAP_MS, REFRESH_BACKOFF_MS, realLevelOf };

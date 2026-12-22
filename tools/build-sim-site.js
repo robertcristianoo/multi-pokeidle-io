@@ -70,7 +70,7 @@ function build({ out = path.join(ROOT, 'site', 'dist'), data = null, api = '' } 
   html = must(html, '../catalogo/', 'catalogo/', 'catalog paths');
   html = must(html, '../js/', 'js/', 'engine paths');
   html = must(html, '<link rel="stylesheet" href="deck.css">', '<link rel="stylesheet" href="deck.css">\n<link rel="stylesheet" href="web.css">', 'styles');
-  html = must(html, '</header>', '</header>\n<p class="webnote" data-i18n-html="sim.web.note"></p>', 'web note');
+  html = must(html, '</header>', '</header>\n<p class="webnote"></p>', 'web note');
   html = must(html, '<script src="app.js"></script>', '<script src="config.js"></script>\n<script src="web-sim.js"></script>\n<script src="cafe-data.js"></script>\n<script src="vendor/qrcode.js"></script>\n<script src="web-cafe.js"></script>\n<script src="app.js"></script>\n<script src="lang-switch.js"></script>', 'page scripts');
   if (api) {
     const origin = new URL(api).origin;

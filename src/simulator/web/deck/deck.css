@@ -322,6 +322,8 @@ button.icon:hover { color: var(--text); }
 .pklvl { font-size: 13px; }
 .side form.row { margin-top: 2px; }
 .side #mine-read { margin-top: 0; }
+.autoread { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12.5px; }
+.autoread[hidden] { display: none; }
 .side .msg { margin: 0; font-size: 12.5px; }
 
 .herotop { grid-template-columns: 260px minmax(0, 1fr); }

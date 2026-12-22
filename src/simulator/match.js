@@ -55,19 +55,11 @@ function zMoves(detail, flag) {
   return out;
 }
 
+// a Pokémon whose Z-Move the log does not show keeps it unknown (null), the same as in the tracker reading
 function teamOf(catalog, detail, side, flag) {
   const z = zMoves(detail, flag);
-  const types = new Set(z.values());
   const pks = detail[side] && Array.isArray(detail[side].pks) ? detail[side].pks : [];
-  return pks.slice(0, 5).map((pk, i) => {
-    const e = tracker.estimateEntry(catalog, pk, { zTypes: types });
-    if (e && z.has(i)) {
-      e.zmove = z.get(i);
-      const st = tracker.statsOf(catalog, e);
-      e.fisico = !!st && st.atk > st.spAtk;
-    }
-    return e;
-  }).filter(Boolean);
+  return pks.slice(0, 5).map((pk, i) => tracker.estimateEntry(catalog, pk, { zmove: z.get(i) ?? null })).filter(Boolean);
 }
 
 // { nick, opponent? } -> { em, venci, duracaoMs, mine: { nick, entries }, opp: { nick, entries } } or null when no match is found
