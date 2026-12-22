@@ -709,7 +709,7 @@
     for (const b of $('#precision').children) {
       const n = Number(b.dataset.n);
       const fights = range ? (RANGE_FIGHTS[n] || 100) * Math.max(teams, 1) : n;
-      b.querySelector('.pn').textContent = range ? t('sim.ui.p.perTeam', { n: RANGE_FIGHTS[n] || 100 }) : t('sim.ui.p.fights', { n: nf.format(n) });
+      b.querySelector('.pn').textContent = range ? t('sim.ui.p.perTeam', { n: RANGE_FIGHTS[n] || 100 }) : t(n <= window.SimParallel.EARLY_MAX_N ? 'sim.ui.p.fightsUpTo' : 'sim.ui.p.fights', { n: nf.format(n) });
       b.querySelector('.pm').textContent = range ? (teams ? t('sim.ui.p.total', { n: nf.format(fights) }) : '') : t('sim.ui.p.margin', { m: (Math.round(MARGIN(n) * 10) / 10).toFixed(1) });
       b.querySelector('.pt').textContent = perFight ? t('sim.ui.p.time', { s: Math.max(1, Math.round(perFight * fights)) }) : '';
     }
@@ -793,23 +793,36 @@
     $('#progress').hidden = false;
     $('#progress i').style.width = '0%';
     $('#sim-msg').textContent = '';
-    const worker = new Worker('../js/luta-worker.js');
-    S.worker = worker;
-    worker.onerror = () => { stop(); $('#sim-msg').textContent = t('sim.ui.simError'); };
-    worker.onmessage = (ev) => {
-      const m = ev.data || {};
-      if (m.id !== id) return;
-      if (m.t === 'progresso') $('#progress i').style.width = `${Math.round((100 * m.feitas) / m.total)}%`;
-      else if (m.t === 'fim') { stop(); saveSpeed('one', startedAt, m.resultados[0].lutas); showResult(m.resultados[0], mine, opp); }
-    };
-    worker.postMessage({ t: 'simular', id, n: S.n, confrontos: [{ rotulo: 'duel', a, b }] });
+    // the fights of this matchup are shared by several workers, in rounds that stop early once the margin of the precision is reached
+    const pool = [];
+    S.pool = pool;
+    const fail = () => { if (S.pool === pool) { stop(); $('#sim-msg').textContent = t('sim.ui.simError'); } };
+    window.SimParallel.run({
+      plan: window.SimParallel.plan(S.n),
+      cores: (navigator.hardwareConcurrency || 2) - 1,
+      pool,
+      sid: id,
+      a,
+      b,
+      spawn: () => {
+        const worker = new Worker('../js/luta-worker.js');
+        worker.onerror = fail;
+        return worker;
+      },
+      onProgress: (f) => { if (S.pool === pool) $('#progress i').style.width = `${Math.round(f * 100)}%`; },
+    }).then((out) => {
+      if (S.pool !== pool) return;
+      stop();
+      saveSpeed('one', startedAt, out.result.lutas);
+      showResult(out.result, mine, opp);
+    }).catch(fail);
   }
 
   function showResult(r, mine, opp) {
     const p = r.vitoriasA / r.lutas;
     S.lastWin = { mine, opp, p, casas: mine.casas.join() };
     const pct = Math.round(p * 1000) / 10;
-    const margin = 196 * Math.sqrt((p * (1 - p)) / r.lutas);
+    const margin = window.SimParallel.wilson(r.vitoriasA, r.lutas).half;
     setOut(false);
     S.lastRun = { kind: 'one', r };
     $('#win-pct').textContent = pct.toFixed(1);
