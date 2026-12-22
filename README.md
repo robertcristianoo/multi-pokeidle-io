@@ -31,7 +31,8 @@ The executables are **not code-signed**, so Windows SmartScreen may show a warni
 - **Twitch and Kick bonus lives**: lightweight, video-less viewing of live channels to keep the in-game bonus active, a channel priority list, per-account login, a redemption log, and a **points** panel to redeem by hand.
 - **Optional auto-redeem** of channel points (off by default; it may violate Twitch/Kick rules, use at your own risk).
 - **IdleHub vote** button per account, with the captcha and the vote itself completed by you.
-- **Optional auto-restock** (off by default) that buys balls, revives and potions from the game's NPC market within limits you set. It spends real in-game gold.
+- **Optional auto-restock** (off by default) that buys balls, revives and potions from the game's NPC market within limits you set. It can also keep a stock of Mystery Eggs (a separate choice, off by default). It spends real in-game gold.
+- **Auto-incubator** (🥚, on by default): puts a Mystery Egg in every free incubator right away, P4 first, then P3 and P2. It buys nothing: no eggs, incubators or bulbs.
 - **Capture watchdog**: an alert when an account stops capturing.
 - **Discord per account**: opens the community invite in a Discord session of its own for each account.
 - **☕ Coffee window**: a PIX QR code for anyone who wants to support the project (optional, nothing is charged).

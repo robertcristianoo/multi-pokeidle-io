@@ -24,10 +24,15 @@ function restockPage(opts) {
   // Golden Potion: não vem no catálogo público de itens; preço e efeito conferidos no Market do jogo (2.500 ouro, cura 50% do HP máximo).
   // Entra como reserva e é substituída pelos dados que o próprio jogo mandar (itensNossos ou catálogo), se existirem.
   const GOLDEN_POTION = { id: 70070, name: 'Golden Potion', category: 'heal', npcPrice: 2500, healPct: 0.5 };
+  // Mystery Eggs: same ids and prices as the game's shared/chocadeira.mjs; the server's price (welcome) wins when it comes
+  const EGGS = [{ id: 70091, name: 'Mystery Egg P2', price: 20000000 }, { id: 70092, name: 'Mystery Egg P3', price: 120000000 }, { id: 70093, name: 'Mystery Egg P4', price: 250000000 }];
+  const MAX_EGGS = 100;
+  // Eggs are expensive: a failed egg order waits much longer and never pauses the other supplies
+  const EGG_RETRY_MS = o.eggRetryMs ?? 600000;
   const KEYS = ['gold', 'balls', 'items', 'automation', 'activeId', 'nick'];
   const WANTED = new Set(['welcome', 'estado', 'batalha', 'erro']);
   // Pausa, espera e falhas ficam no sessionStorage: um F5 na conta não zera os limites.
-  const SS = { next: 'pkReposicao.proxima', pause: 'pkReposicao.pausaAte', fails: 'pkReposicao.falhas' };
+  const SS = { next: 'pkReposicao.proxima', pause: 'pkReposicao.pausaAte', fails: 'pkReposicao.falhas', egg: 'pkReposicao.ovoApos' };
 
   // Textos no idioma atual: o preload entrega o dicionário (chaves restock.frame.*) e o main o renova ao trocar de idioma.
   let T = o.i18n && typeof o.i18n === 'object' ? o.i18n : {};
@@ -47,13 +52,15 @@ function restockPage(opts) {
   let ours = []; // itensNossos do welcome
   let mirror = null; // poções e revives de /assets/items.json
   let mirrorAt = 0;
+  let serverPrices = new Map(); // itemId -> price, from the welcome
+  let eggAt = salvo(SS.egg); // no egg order before this
   const paid = new Map(); // preço pago na última compra (vale mais que o do catálogo)
   let cfg = null;
   let pending = null; // a compra no ar
   let nextAt = salvo(SS.next);
   let pauseUntil = salvo(SS.pause);
   let failures = salvo(SS.fails);
-  const filling = { balls: false, revives: false, potions: false };
+  const filling = { balls: false, revives: false, potions: false, eggs: false };
   const log = [];
   const once = new Set();
 
@@ -108,6 +115,7 @@ function restockPage(opts) {
     if (m.t === 'welcome') {
       ballCatalog = Array.isArray(m.catalogoBolas) ? m.catalogoBolas : [];
       ours = Array.isArray(m.itensNossos) ? m.itensNossos : [];
+      serverPrices = new Map((Array.isArray(m.itensCompraveis) ? m.itensCompraveis : []).map((x) => [x?.itemId, Number(x?.preco)]));
       merge(m.estado, true);
       loadMirror();
     } else if (m.t === 'estado') {
@@ -158,6 +166,8 @@ function restockPage(opts) {
     }
     return [...itens.values()].sort((a, b) => a.price - b.price);
   }
+
+  const eggs = () => EGGS.map((e) => ({ id: e.id, name: e.name, price: paid.get(e.id) ?? (serverPrices.get(e.id) || e.price) }));
 
   const gold = () => Number(acc?.gold) || 0;
   const have = (item) => Number(acc?.items?.[item.id]) || 0;
@@ -210,6 +220,7 @@ function restockPage(opts) {
 
   function countOf(kind, id) {
     if (kind === 'balls') return Number(acc?.balls?.[id]) || 0;
+    if (kind === 'eggs') return Number(acc?.items?.[id]) || 0;
     return total(shop(kind === 'potions' ? 'heal' : 'revive'));
   }
 
@@ -218,7 +229,9 @@ function restockPage(opts) {
     const now = Date.now();
     if (pending) {
       // Sem o aviso da compra, o estoque que subiu também confirma.
-      if (countOf(pending.kind, pending.item.id) - pending.before >= pending.qty / 2) done(tr('restock.frame.bought', { name: pending.item.name, qty: fmt(pending.qty) }));
+      // an egg may leave the bag for an incubator before it is counted here, so the gold spent also confirms it
+      const paidFor = pending.kind === 'eggs' && gold() <= pending.gold - pending.item.price * pending.qty * 0.9;
+      if (paidFor || countOf(pending.kind, pending.item.id) - pending.before >= pending.qty / 2) done(tr('restock.frame.bought', { name: pending.item.name, qty: fmt(pending.qty) }));
       else if (now - pending.at < TIMEOUT_MS) return;
       else failed(tr('restock.frame.noResponse', { name: pending.item.name }));
     }
@@ -235,11 +248,13 @@ function restockPage(opts) {
       ['revives', cfg.revives, total(revives), revives[0] ?? null],
       ['balls', cfg.balls, Number(acc.balls?.[cfg.balls.id]) || 0, ball],
     ];
+    // Eggs come last. The wanted amount is both the threshold and the target.
+    if (now >= eggAt) tiers.push(['eggs', { on: cfg.eggs.on, below: cfg.eggs.keep, keep: cfg.eggs.keep }, countOf('eggs', cfg.eggs.id), eggs().find((e) => e.id === cfg.eggs.id) ?? null]);
     for (const [kind, regra, count, item] of tiers) {
       const r = plan(kind, regra, count, item);
       if (r.blocked) return; // o ouro não alcança o item prioritário: não gasta nos seguintes
       if (!r.buy) continue;
-      pending = { ...r, at: now };
+      pending = { ...r, at: now, gold: gold() };
       setNext(now + GAP_MS);
       note(tr('restock.frame.asked', { qty: fmt(r.qty), name: r.item.name }));
       try {
@@ -262,9 +277,10 @@ function restockPage(opts) {
   }
 
   function refused(m) {
-    if (!pending || Date.now() - pending.at > 5000) return;
+    if (!pending || Date.now() - pending.at > 5000 || String(m.chave ?? '').startsWith('chocadeira.')) return;
+    const egg = pending.kind === 'eggs';
     failed(tr('restock.frame.refused', { name: pending.item.name, reason: m.chave ?? m.msg ?? tr('restock.frame.noReason') }));
-    setNext(Date.now() + REFUSAL_MS);
+    if (!egg) setNext(Date.now() + REFUSAL_MS);
   }
 
   function done(texto) {
@@ -275,7 +291,13 @@ function restockPage(opts) {
 
   function failed(texto) {
     note(texto);
+    const egg = pending?.kind === 'eggs';
     pending = null;
+    if (egg) {
+      eggAt = Date.now() + EGG_RETRY_MS;
+      guarda(SS.egg, eggAt);
+      return;
+    }
     setFails(failures + 1);
     if (failures >= MAX_FAILS) {
       setFails(0);
@@ -302,6 +324,7 @@ function restockPage(opts) {
       balls: { ...regra(c.balls), id: clampInt(c.balls?.id, 99999) },
       revives: regra(c.revives),
       potions: { ...regra(c.potions), id: clampInt(c.potions?.id, 99999) },
+      eggs: { on: c.eggs?.on === true, id: clampInt(c.eggs?.id, 99999), keep: clampInt(c.eggs?.keep, MAX_EGGS) },
     };
     for (const kind of Object.keys(filling)) if (!cfg[kind].on) filling[kind] = false;
     once.clear();
@@ -337,6 +360,7 @@ function restockPage(opts) {
         useful: Number.isFinite(p.useful) ? Math.round(p.useful) : null,
         cost: fit && Number.isFinite(p.cost) ? p.cost : null,
       })),
+      eggs: eggs().map((e) => ({ ...e, have: countOf('eggs', e.id) })),
       potionId: potion?.id ?? null,
       maxHp: fit?.hp ?? null,
       limiar: fit?.limiar ?? null,
