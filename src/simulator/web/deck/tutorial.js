@@ -83,7 +83,7 @@
       const target = s.sel ? document.querySelector(s.sel) : null;
       if (target && target.getClientRects().length > 0) target.scrollIntoView({ block: 'center', inline: 'nearest' });
       title.textContent = t(s.title);
-      body.textContent = t(s.body);
+      body.textContent = t(s.body, s.params ? s.params() : undefined);
       count.textContent = t('sim.ui.tut.count', { n: k + 1, total: steps.length });
       skip.textContent = t('sim.ui.tut.skip');
       back.textContent = t('sim.ui.tut.back');

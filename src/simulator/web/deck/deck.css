@@ -322,6 +322,8 @@ button.icon:hover { color: var(--text); }
 .pklvl { font-size: 13px; }
 .side form.row { margin-top: 2px; }
 .side #mine-read { margin-top: 0; }
+.autoread { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12.5px; }
+.autoread[hidden] { display: none; }
 .side .msg { margin: 0; font-size: 12.5px; }
 
 .herotop { grid-template-columns: 260px minmax(0, 1fr); }
@@ -402,3 +404,38 @@ button.icon:hover { color: var(--text); }
 .customprev dd { margin: 0; }
 .custombtns { justify-content: flex-end; }
 .pkacts select { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+
+/* ---------- edit a Pokémon of your team: the dialog, the stats before and after, the fight comparison ---------- */
+.editname { display: flex; align-items: center; gap: 10px; margin: 6px 0 8px; }
+.editname .pkimg { width: 48px; height: 48px; }
+.editname b { font-size: 15px; }
+.editbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 12px; align-items: start; }
+.editbody fieldset { border: 1px solid #ffffff1f; border-radius: 8px; padding: 6px 10px 8px; margin: 0 0 8px; min-width: 0; }
+.editbody legend { color: var(--muted); font-size: 12px; padding: 0 4px; }
+.editfields, .editadd { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; align-items: end; }
+.editbody label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); min-width: 0; }
+.editbody label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
+.editbody select { background: var(--field); color: var(--text); border: 1px solid #ffffff2b; border-radius: 6px; padding: 5px 6px; font: inherit; font-size: 13px; min-width: 0; width: 100%; }
+.editbody input[type=text] { font-size: 13px; padding: 5px 7px; }
+.statgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 8px; }
+.statin { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--muted); }
+.editadd { margin-top: 8px; grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto; }
+.editres table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.editres caption { text-align: left; color: var(--muted); font-size: 12px; padding-bottom: 4px; }
+.editres th, .editres td { padding: 3px 6px; text-align: right; border-bottom: 1px solid #ffffff0f; }
+.editres th:first-child, .editres td:first-child { text-align: left; }
+.editres tr.total th, .editres tr.total td { font-weight: 700; }
+.editres td.up { color: var(--green); }
+.editres td.down { color: var(--warn); }
+.editfight { border-top: 1px solid #ffffff14; margin-top: 10px; padding-top: 8px; }
+.editfight h3 { margin: 0 0 4px; font-size: 13px; color: var(--green); }
+.cmpres { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
+.cmpcard { background: var(--panel-2); border: 1px solid #ffffff12; border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+.cmpcard b { font-size: 16px; color: var(--text); }
+.cmpcard b.up { color: var(--green); }
+.cmpcard b.down { color: var(--warn); }
+.cmpcard.diff { border-color: #53fc1855; }
+@media (max-width: 760px) {
+  .editbody { grid-template-columns: minmax(0, 1fr); }
+  .cmpres { grid-template-columns: minmax(0, 1fr); }
+}

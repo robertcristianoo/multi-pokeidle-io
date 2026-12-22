@@ -40,7 +40,7 @@ function build({ out = path.join(ROOT, 'site', 'dist'), data = null, api = '' } 
   // the engine, the catalogs and the sprites are used as they are
   for (const d of ['catalogo', 'js', 'sprites']) copyDir(path.join(WEB, d), path.join(sim, d));
   // the page itself
-  for (const f of ['deck.css', 'passives.js', 'units.js', 'custom.js', 'team-code.js', 'parallel.js', 'tutorial.js', 'brand.png']) fs.copyFileSync(path.join(WEB, 'deck', f), path.join(sim, f));
+  for (const f of ['deck.css', 'passives.js', 'units.js', 'custom.js', 'edit.js', 'team-code.js', 'parallel.js', 'tutorial.js', 'brand.png']) fs.copyFileSync(path.join(WEB, 'deck', f), path.join(sim, f));
   fs.copyFileSync(path.join(ROOT, 'THIRD-PARTY-NOTICES.md'), path.join(sim, 'THIRD-PARTY-NOTICES.txt')); // the notices stay with the copied code
   // the shared translation files the page loads from /shared/ in the deck
   write(path.join(sim, 'vendor', 'i18n', 'core.js'), read(ROOT, 'src', 'i18n', 'core.js'));
@@ -70,7 +70,7 @@ function build({ out = path.join(ROOT, 'site', 'dist'), data = null, api = '' } 
   html = must(html, '../catalogo/', 'catalogo/', 'catalog paths');
   html = must(html, '../js/', 'js/', 'engine paths');
   html = must(html, '<link rel="stylesheet" href="deck.css">', '<link rel="stylesheet" href="deck.css">\n<link rel="stylesheet" href="web.css">', 'styles');
-  html = must(html, '</header>', '</header>\n<p class="webnote" data-i18n-html="sim.web.note"></p>', 'web note');
+  html = must(html, '</header>', '</header>\n<p class="webnote"></p>', 'web note');
   html = must(html, '<script src="app.js"></script>', '<script src="config.js"></script>\n<script src="web-sim.js"></script>\n<script src="cafe-data.js"></script>\n<script src="vendor/qrcode.js"></script>\n<script src="web-cafe.js"></script>\n<script src="app.js"></script>\n<script src="lang-switch.js"></script>', 'page scripts');
   if (api) {
     const origin = new URL(api).origin;

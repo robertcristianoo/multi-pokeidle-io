@@ -36,10 +36,54 @@ app.whenReady().then(async () => {
 
     const e = T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 90000 });
     check(e.qualidade >= 0.8 && e.qualidade <= 1.8 && e.potencia >= 1 && e.potencia <= 5 && e.ivs.every((v) => v >= 1 && v <= 32) && Number.isInteger(e.nivel), 'an estimate always fits the ranges the simulator accepts');
-    const z = T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 90000 }, { zTypes: new Set(['FLYING']) });
-    check(z.zmove === 'FLYING' && T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 90000 }).zmove === 'FIRE', 'the Z-Move is the type the team used when the Pokémon has it, else its first type');
+    const z = T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 90000 }, { zmove: 'FLYING' });
+    check(z.zmove === 'FLYING' && T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 90000 }).zmove === null, 'the Z-Move is the type read from the match, and stays unknown (null) when the match shows none');
+
+    // the Z-Move of each slot comes from its own hits in the turn-by-turn log (side 0 is the player; a passive hit is not a Z-Move)
+    const log = {
+      tabelaGolpes: [{ nome: 'Alloy Breaker', tipo: 'STEEL' }, { nome: 'Z-Move ROCK', tipo: 'ROCK' }, { nome: 'Burn', tipo: 'FIRE', passiva: 'burn' }],
+      golpes: [[1000, 0, 0, 1, 0, 5000, 1, 100], [2000, 0, 0, 1, 1, 9000, 1, 100], [3000, 1, 0, 0, 1, 9000, 1, 100], [4000, 0, 1, 0, 2, 100, 1, 100]],
+    };
+    check([...T.zMovesOf(log)].join() === '0,ROCK' && T.zMovesOf({}).size === 0, 'a slot gets the Z-Move of its own hit on the player side; the opponent side and the passive hits give none');
     check(typeof z.fisico === 'boolean', 'the Z-Move category is set from attack against special attack');
     check(T.estimateEntry(cat, { id: 999999, nivel: 700, shiny: false, hp: 90000 }) === null && T.estimateEntry(cat, { id: 6, nivel: 700, shiny: false, hp: 0 }) === null, 'an unknown species or a missing HP gives nothing');
+
+    // a match without a log is skipped for the next one, and the Z-Move comes from the match that has one
+    const logCalls = [];
+    const fakeLog = async (url) => {
+      const u = new URL(url);
+      const route = u.pathname.split('/').pop();
+      const em = u.searchParams.get('em');
+      logCalls.push(route + (em ? ':' + em : ''));
+      const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
+      if (route === 'partidas') return ok({ partidas: [{ em: 'A' }, { em: 'B' }] });
+      if (em === 'A') return ok({ eu: { pks: [{ id: 411, nivel: 750, shiny: 0, hp: 40000 }, { id: 445, nivel: 578, shiny: 0, hp: 30000 }] } });
+      return ok({ eu: { pks: [{ id: 411, nivel: 750, shiny: 0, hp: 40000 }, { id: 445, nivel: 578, shiny: 0, hp: 30000 }] }, ...log });
+    };
+    const withLog = await T.collectPlayer({ fetchFn: fakeLog, catalog: cat, nick: 'x' });
+    check(withLog.map((p) => p.especie + ':' + p.zmove).join() === '411:ROCK,445:null' && logCalls.join() === 'partidas,partida:A,partida:B', 'the team takes its Z-Move from the first match with a log; a slot with no Z-Move in that match is unknown');
+
+    // a slot the latest match leaves without a Z-Move is read from the match before, the same Pokémon in the same slot only; the
+    // match before is not read at all when every slot is already known
+    const twoLogs = (hits) => ({ eu: { pks: [{ id: 411, nivel: 750, shiny: 0, hp: 40000 }, { id: 445, nivel: 578, shiny: 0, hp: 30000 }] }, tabelaGolpes: [{ nome: 'Z-Move ROCK', tipo: 'ROCK' }, { nome: 'Z-Move FIRE', tipo: 'FIRE' }], golpes: hits.map((slot, k) => [1000 + k, 0, slot, 0, slot === 0 ? 0 : 1, 100, 1, 100]) });
+    const pairCalls = [];
+    const pairs = (details) => async (url) => {
+      const u = new URL(url);
+      const route = u.pathname.split('/').pop();
+      const em = u.searchParams.get('em');
+      pairCalls.push(route + (em ? ':' + em : ''));
+      const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
+      if (route === 'partidas') return ok({ partidas: [{ em: 'A' }, { em: 'B' }, { em: 'C' }] });
+      return ok(details[em]);
+    };
+    const onlyA = await T.collectPlayer({ fetchFn: pairs({ A: twoLogs([0]), B: twoLogs([1]) }), catalog: cat, nick: 'x' });
+    check(onlyA.map((p) => p.zmove).join() === 'ROCK,FIRE' && pairCalls.join() === 'partidas,partida:A,partida:B', 'a slot the latest match does not show takes its Z-Move from the match before, and the match after it is not read');
+    pairCalls.length = 0;
+    const done = await T.collectPlayer({ fetchFn: pairs({ A: twoLogs([0, 1]), B: twoLogs([1]) }), catalog: cat, nick: 'x' });
+    check(done.map((p) => p.zmove).join() === 'ROCK,FIRE' && pairCalls.join() === 'partidas,partida:A', 'a team whose Z-Moves are all in the latest match reads no other match');
+    pairCalls.length = 0;
+    const other = await T.collectPlayer({ fetchFn: pairs({ A: twoLogs([0]), B: { eu: { pks: [{ id: 3006, nivel: 600, shiny: 0, hp: 40000 }, { id: 445, nivel: 578, shiny: 0, hp: 30000 }] }, tabelaGolpes: [{ nome: 'Z-Move FIRE', tipo: 'FIRE' }], golpes: [[1000, 0, 0, 0, 0, 100, 1, 100]] } }), catalog: cat, nick: 'x' });
+    check(other[1].zmove === null, 'a slot whose Pokémon changed in the match before is not filled from it (it stays unknown)');
 
     // the collector, with a fake tracker
     const calls = [];
@@ -61,7 +105,7 @@ app.whenReady().then(async () => {
     check(calls.every((u) => u.startsWith(T.API)), 'only the tracker is contacted');
     check(out.parcial === undefined && out.motivo === undefined, 'a reading that ends with the ladder is not marked partial');
 
-    // paging: the default limit is 1000 players, read as 10 ladder pages of 100
+    // paging: the default limit is 2000 players, read as 20 ladder pages of 100; a shorter ladder ends the reading
     const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
     const param = (u, k) => new URL(u).searchParams.get(k);
     const world = (ladderCalls, { total = 1000, failPlayer = null, throttleFrom = null, throttleAlways = false, retryAfterOnce = null, tooMany = null } = {}) => {
@@ -95,9 +139,17 @@ app.whenReady().then(async () => {
 
     const pages = [];
     const w1 = world(pages);
-    const full = await T.collectTop({ fetchFn: w1.fetchFn, catalog: cat, sleep: w1.sleep, clock: w1.clock, now: () => new Date('2026-12-19T12:00:00Z') });
-    check(pages.length === 10 && pages.every((c, i) => c.p === i && c.lim === 100), 'the default limit reads the ladder in 10 pages of 100 rows, in order');
+    const full = await T.collectTop({ fetchFn: w1.fetchFn, catalog: cat, limit: 1000, sleep: w1.sleep, clock: w1.clock, now: () => new Date('2026-12-19T12:00:00Z') });
+    check(pages.length === 10 && pages.every((c, i) => c.p === i && c.lim === 100), 'a limit of 1000 reads the ladder in 10 pages of 100 rows, in order');
     check(full.jogadores.length === 1000 && full.jogadores[0].posicao === 1 && full.jogadores[999].posicao === 1000 && !full.parcial, 'the top 1000 come back with their positions');
+    const wide = [];
+    const w4 = world(wide, { total: 2500 });
+    const top2k = await T.collectTop({ fetchFn: w4.fetchFn, catalog: cat, sleep: w4.sleep, clock: w4.clock });
+    check(T.DEFAULT_LIMIT === 2000 && wide.length === 20 && top2k.jogadores.length === 2000 && top2k.jogadores[1999].posicao === 2000 && !top2k.parcial, 'the default reading is the top 2000, in 20 pages');
+    let pace = 0;
+    const w5 = world([]);
+    await T.collectTop({ fetchFn: (...a) => { pace++; return w5.fetchFn(...a); }, catalog: cat, limit: 20, sleep: w5.sleep, clock: w5.clock });
+    check(w5.clock() >= (pace - 1) * 500, `requests leave at most two per second (${pace} requests take at least ${(pace - 1) * 500} ms)`);
     const short = [];
     const w2 = world(short);
     const part = await T.collectTop({ fetchFn: w2.fetchFn, catalog: cat, limit: 250, sleep: w2.sleep, clock: w2.clock });
