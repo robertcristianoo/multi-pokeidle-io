@@ -24,6 +24,7 @@ const { createConvite } = require('./convite'); // convite do Discord do jogo + 
 const { createChromeExt } = require('./chrome-ext');
 const { createGamePatch } = require('./game-patch');
 const { createMapRecovery } = require('./map-recovery'); // reloads an account whose map files failed to load
+const { createMemoryLog } = require('./memory-log'); // memory history per account
 const { createLicense } = require('./license'); // licença por máquina (src/license.js)
 const { carregarExtras } = require('./extras'); // módulos adicionais, opcionais (src/extras.js)
 const { app, BaseWindow, BrowserWindow, WebContentsView, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell } = require('electron');
@@ -876,6 +877,15 @@ function createWindow() {
       layout();
     },
   });
+  const memoryLog = createMemoryLog({
+    file: path.join(app.getPath('userData'), 'memory-log.jsonl'),
+    getSlots: () => liveSlots(),
+    features: (id) => [
+      ...exts.flatMap((x) => x.features?.() ?? []).filter((f) => f.isOn(id)).map((f) => f.id),
+      ...['rotom', 'hunt'].filter((ext) => chromeExt.isEnabled(ext, id)),
+    ],
+  });
+  if (!process.env.PKMULTI_TEST) memoryLog.start();
   updater = createUpdater({
     currentVersion: releaseVersion(),
     onAvailable: (u) => toastsCtl?.show({ kind: 'info', title: t('app.update.title', { version: u.latest }), text: t('app.update.text'), ms: 10000 }),
