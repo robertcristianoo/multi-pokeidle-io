@@ -23,6 +23,7 @@ const { createDiscord } = require('./discord'); // Discord de cada conta (login,
 const { createConvite } = require('./convite'); // convite do Discord do jogo + tag IDLE
 const { createChromeExt } = require('./chrome-ext');
 const { createGamePatch } = require('./game-patch');
+const { createMapRecovery } = require('./map-recovery'); // reloads an account whose map files failed to load
 const { createLicense } = require('./license'); // licença por máquina (src/license.js)
 const { carregarExtras } = require('./extras'); // módulos adicionais, opcionais (src/extras.js)
 const { app, BaseWindow, BrowserWindow, WebContentsView, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell } = require('electron');
@@ -63,6 +64,8 @@ const notifyAs = (type, accept = () => true) => (n) => {
   if (accept(n)) notifierCtl?.emit({ type, title: n.title, text: n.text });
 };
 
+const mapRecovery = createMapRecovery({ sendLog, notify: (n) => toastsCtl?.show(n) });
+
 function toggleLogWindow() {
   if (logWin && !logWin.isDestroyed()) {
     if (logWin.isVisible()) logWin.hide();
@@ -100,15 +103,19 @@ function attachLogging(id, view) {
     sendLog({ acc, kind: 'load', level: 'info', text: t('app.log.nav', { url, code }) });
   });
 
+  mapRecovery.attach(id, wc);
+
   const ses = wc.session;
   // a sessão da conta também abre páginas da Twitch/Kick (lives): só entram no log os pedidos da página do jogo
   ses.webRequest.onCompleted((d) => {
     if (d.webContentsId !== wc.id) return;
+    mapRecovery.onCompleted(id, d);
     const bad = d.statusCode >= 400;
     sendLog({ acc, kind: 'net', level: bad ? 'error' : 'info', text: `${d.method} ${d.statusCode} [${d.resourceType}] ${d.url}` });
   });
   ses.webRequest.onErrorOccurred((d) => {
     if (d.webContentsId !== wc.id) return;
+    mapRecovery.onError(id, d);
     sendLog({ acc, kind: 'net', level: 'error', text: `${d.method} FALHOU: ${d.error} [${d.resourceType}] ${d.url}` });
   });
 }
